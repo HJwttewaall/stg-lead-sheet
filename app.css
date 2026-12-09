@@ -142,3 +142,10 @@ body.at-home .edit-only, body.editing .home-only { display: none !important; }
 .plain, .gold, .tool { white-space: nowrap; }
 @media (max-width: 960px) { body.editing .brand { display: none; } .tool { padding: 0 11px; } }
 @media (max-width: 860px) { .tool span { display: none; } }
+
+/* ---------- 3.5: appointments on the list ---------- */
+#list h3.group { margin: 18px 4px 2px; font-size: 14px; letter-spacing: .6px; text-transform: uppercase; color: var(--muted); }
+#list h3.group span { background: #DDE2EA; color: var(--navy); border-radius: 10px; padding: 1px 8px; margin-left: 6px; font-size: 12px; }
+#list .fopen { gap: 4px; } #list .fopen .appt { font-size: 15px; color: var(--navy); }
+.atag { display: inline-block; font-size: 11.5px; font-weight: 800; letter-spacing: .5px; padding: 2px 8px; border-radius: 6px; margin-right: 8px; vertical-align: 1px; text-transform: uppercase; }
+.atag.today { background: var(--gold); color: #fff; } .atag.soon { background: #E7EBF3; color: var(--navy); } .atag.done { background: #EEE; color: #666; }

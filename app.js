@@ -3,7 +3,7 @@
    box types or dictates, ticks a box, or opens a pick list. Several photos per room. Every property is kept
    (Forms). Works offline. Exports PDF. Engine shared with STG Field Notes. */
 (() => {
-  const APP_VERSION = "3.4 · Dec 8, 2026";
+  const APP_VERSION = "3.5 · Dec 8, 2026";
   "use strict";
 
   const SHEET_W = 816, SHEET_H = 1056;
@@ -374,6 +374,7 @@
     if (undoable) pushUndo({ type: "text", id: f.id, pageKey: f.pageKey, prev: cur.text[f.id] });
     if (value) cur.text[f.id] = value; else delete cur.text[f.id];
     if (f.id === "property-address" && value) { cur.meta.name = value; touch(); }
+    if (f.id === "date" || f.id === "appointment-time-place") { cur.meta.appt = { date: cur.text.date || "", where: cur.text["appointment-time-place"] || "" }; touch(); }
     redrawText(f.pageKey); saveText();
   }
   function openTextEditor(f) {
@@ -857,21 +858,43 @@
     showHome(); toast("Saved. Tap a consultation to open it again.");
   }
   function showHome() { document.body.className = "at-home"; renderHome(); window.scrollTo({ top: 0 }); }
-  function renderHome() {
-    const list = $("#list"); if (!list) return; list.innerHTML = "";
-    const sorted = docs.slice().sort((a, b) => b.updated - a.updated);
-    if (!sorted.length) { list.innerHTML = `<div class="empty-list">No consultations yet. Tap <b>New Marketing Consultation</b> above.</div>`; }
-    for (const d of sorted) {
-      const row = el("div", "frow");
-      const where = d.spot && d.spot.n ? `Stopped on page ${d.spot.n} · ` : "";
-      const open = el("button", "fopen", `<b>${esc(d.name || "Untitled")}</b><small>${where}saved ${fmtDate(d.updated)}</small>`);
-      open.onclick = () => openDoc(d);
-      const go = el("button", "fgo", "Open"); go.onclick = () => openDoc(d);
-      const del = el("button", "fdel", "Delete"); del.onclick = () => confirmDelete(d);
-      row.append(open, go, del); list.append(row);
+  async function renderHome() {
+    const list = $("#list"); if (!list) return;
+    // older entries don't carry the appointment yet: read it from the saved form once
+    for (const d of docs) if (!d.appt) {
+      try { const t = (await DB.get(`d:${d.id}:text`)) || {}; d.appt = { date: t.date || "", where: t["appointment-time-place"] || "" }; } catch (e) { d.appt = { date: "", where: "" }; }
+    }
+    saveDocs();
+    list.innerHTML = "";
+    if (!docs.length) { list.innerHTML = `<div class="empty-list">No consultations yet. Tap <b>New Marketing Consultation</b> above.</div>`; }
+    const today = todayIso(), dated = d => isoDay(d.appt && d.appt.date) ? d.appt.date : "";
+    const groups = [
+      ["Today & upcoming", docs.filter(d => dated(d) && dated(d) >= today).sort((a, b) => dated(a).localeCompare(dated(b)) || b.updated - a.updated)],
+      ["Past", docs.filter(d => dated(d) && dated(d) < today).sort((a, b) => dated(b).localeCompare(dated(a)) || b.updated - a.updated)],
+      ["No appointment date yet", docs.filter(d => !dated(d)).sort((a, b) => b.updated - a.updated)],
+    ];
+    for (const [title, items] of groups) {
+      if (!items.length) continue;
+      list.append(el("h3", "group", `${esc(title)} <span>${items.length}</span>`));
+      for (const d of items) {
+        const day = dated(d), a = d.appt || {};
+        const tag = !day ? "" : day === today ? `<span class="atag today">Today</span>` : day > today ? `<span class="atag soon">Upcoming</span>` : `<span class="atag done">Done</span>`;
+        const when = day ? fmtLongDay(day) : (a.date ? esc(a.date) : "Not set");
+        const where = a.where ? ` · ${esc(a.where)}` : "";
+        const stopped = d.spot && d.spot.n ? ` · stopped on page ${d.spot.n}` : "";
+        const row = el("div", "frow");
+        const open = el("button", "fopen", `<b>${esc(d.name || "Untitled")}</b>
+          <span class="appt">${tag}Appointment: ${when}${where}</span>
+          <small>Last updated ${fmtDate(d.updated)}${stopped}</small>`);
+        open.onclick = () => openDoc(d);
+        const go = el("button", "fgo", "Open"); go.onclick = () => openDoc(d);
+        const del = el("button", "fdel", "Delete"); del.onclick = () => confirmDelete(d);
+        row.append(open, go, del); list.append(row);
+      }
     }
     const ver = $("#ver"); if (ver) ver.textContent = "Version " + APP_VERSION;
   }
+  const fmtLongDay = iso => { const m = isoDay(iso); return m ? new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString("en-CA", { weekday: "short", month: "short", day: "numeric", year: "numeric" }) : iso; };
   const openForms = showHome;
 
   /* Lead -> Details: copy shared answers, typed text and the actual Pencil strokes, plus rooms */
@@ -1027,6 +1050,10 @@
   /* ---------------- updates ---------------- */
   // What's new, shown once the first time each version opens. Newest first; keep it short and in Sue's words.
   const WHATS_NEW = [
+    ["3.5 · Dec 8, 2026", [
+      "Your consultations list shows each appointment's date, time and place, plus when it was last updated.",
+      "The list is grouped: Today & upcoming (soonest first), Past (most recent first), and No appointment date yet.",
+    ]],
     ["3.4 · Dec 8, 2026", [
       "Save & exit (top bar, on every page): saves everything and takes you to your list of consultations.",
       "Tap a consultation to open it. It goes straight back to where you stopped.",
