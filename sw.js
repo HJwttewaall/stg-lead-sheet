@@ -1,5 +1,5 @@
 // Offline cache so the app opens at a listing with weak signal. Bump VERSION on every deploy.
-const VERSION = "lls-v3.2-2026-12-08";
+const VERSION = "lls-v3.3-2026-12-08";
 const ASSETS = ["./", "index.html", "app.css", "app.js", "manifest.webmanifest", "jspdf.umd.min.js",
   "sheet-layout.json", "page-1.png", "page-2.png", "page-3.png", "page-4.png", "page-5.png",
   "page-5-flow.png", "notes-card.png", "rooms-page.png", "blank-page.png", "room-card.png", "room-card-white.png", "icon-180.png", "icon-192.png", "icon-512.png"];

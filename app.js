@@ -3,7 +3,7 @@
    box types or dictates, ticks a box, or opens a pick list. Several photos per room. Every property is kept
    (Forms). Works offline. Exports PDF. Engine shared with STG Field Notes. */
 (() => {
-  const APP_VERSION = "3.2 · Dec 8, 2026";
+  const APP_VERSION = "3.3 · Dec 8, 2026";
   "use strict";
 
   const SHEET_W = 816, SHEET_H = 1056;
@@ -385,9 +385,10 @@
   const isoDay = v => /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v || ""));
   function fmtDay(v) { const m = isoDay(v); return m ? `${MONTHS[+m[2] - 1]} ${+m[3]}, ${m[1]}` : v; }
   const daysIn = (y, m) => new Date(y, m, 0).getDate();          // m is 1-12
+  const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
   function openDatePicker(f) {
     const now = new Date(), m0 = isoDay(cur.text[f.id]);
-    let y = m0 ? +m0[1] : now.getFullYear(), mo = m0 ? +m0[2] : 0, dd = m0 ? +m0[3] : 0;
+    let y = m0 ? +m0[1] : now.getFullYear(), mo = m0 ? +m0[2] : now.getMonth() + 1, dd = m0 ? +m0[3] : now.getDate();   // empty: start on today
     const body = openModal(f.label.replace(/\s*\(.*\)$/, ""));
     if (cur.text[f.id] && !m0) body.append(el("p", "tip", `Written before: ${esc(cur.text[f.id])}`));
     body.append(el("div", "lbl2", "Month"));
@@ -412,7 +413,7 @@
       save.disabled = !(mo && dd); out.textContent = mo && dd ? fmtDay(iso()) : "Pick a month and a day";
     };
     save.onclick = () => { if (!(mo && dd)) return; closeModal(); setText(f, iso()); };
-    today.onclick = () => { closeModal(); setText(f, `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`); };
+    today.onclick = () => { closeModal(); setText(f, todayIso()); };
     paint();
   }
 
@@ -904,7 +905,10 @@
     const meta = { id: newId(), type, name: name || "Untitled", leadId: leadId || null, created: now, updated: now };
     let copied = 0;
     if (type === "details" && leadId) { try { copied = await prefillFromLead(meta.id, leadId); } catch (e) { console.warn("prefill failed", e); } }
-    else if (name) await DB.set(`d:${meta.id}:text`, { "property-address": name });   // the form's name is the address
+    else {                                                    // a new consultation starts with today's date (she can change it)
+      const t = { date: todayIso() }; if (name) t["property-address"] = name;    // the form's name is the address
+      await DB.set(`d:${meta.id}:text`, t);
+    }
     docs.push(meta); await saveDocs(); await leaveDoc(); await openDoc(meta);
     if (leadId) toast(copied ? `Copied ${copied} item${copied > 1 ? "s" : ""} from the Marketing Consultation, rooms and photos included.`
                              : "Linked to the Marketing Consultation. Its photos are in each photo box.");
@@ -989,9 +993,10 @@
   /* ---------------- updates ---------------- */
   // What's new, shown once the first time each version opens. Newest first; keep it short and in Sue's words.
   const WHATS_NEW = [
-    ["3.2 · Dec 8, 2026", [
-      "Date (top of page 1): tap it, pick the month and the day. The year is already filled in. Or tap Today.",
+    ["3.3 · Dec 8, 2026", [
+      "Date (top of page 1): a new consultation starts with today's date. Tap it to change: pick the month and the day; the year is filled in.",
     ]],
+    ["3.2 · Dec 8, 2026", []],
     ["3.1 · Dec 8, 2026", [
       "Rooms you add now go right after Additional on page 5, before the notes and photos.",
       "The Additional notes & photos section moves down to follow the last room. Anything written in it moves with it.",
