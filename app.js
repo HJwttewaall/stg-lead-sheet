@@ -3,23 +3,20 @@
    box types or dictates, ticks a box, or opens a pick list. Several photos per room. Every property is kept
    (Forms). Works offline. Exports PDF. Engine shared with STG Field Notes. */
 (() => {
-  const APP_VERSION = "2.0 · Dec 8, 2026";
+  const APP_VERSION = "3 · Dec 8, 2026";
   "use strict";
 
   const SHEET_W = 816, SHEET_H = 1056;
   const INK = "#14213D", PEN_W = 2.1, ERASE_R = 11, PHOTO_MAX_SIDE = 4096, PHOTO_MAX_PIXELS = 2.4e6, WIDE = 2.1;
   const FORMS = {
-    sheet: { title: "Listing Lead Sheet", tag: "LEAD SHEET", layout: "sheet-layout.json", prefix: "" },
+    sheet: { title: "Marketing Consultation", tag: "CONSULTATION", layout: "sheet-layout.json", prefix: "" },
   };
   // Room picker. "to" = the matching Listing Details row, so notes + photos carry over.
   const ROOM_CHOICES = [
-    ["Living room", "living"], ["Dining room", "dining"], ["Family room", "family"], ["Kitchen", "kitchen"],
-    ["Breakfast area", "breakfast-area"], ["Primary bedroom", "master"], ["Primary bath", "master-bath"], ["Bedroom 2", "bed-2"],
-    ["Bedroom 3", "bed-3"], ["Bedroom 4", "bed-4"], ["Main bath", "main-bath"], ["Basement", "basement"],
-    ["Laundry", "laundry"], ["Backyard", "backyard"],
-    ["Powder room", null], ["Office", null], ["Garage", null], ["Front exterior", null],
+    ["Bedroom 5", null], ["Bathroom", null], ["Powder room", null], ["Den / office", null], ["Sunroom", null], ["Rec room", null],
+    ["Mudroom", null], ["Garage", null], ["Front exterior", null], ["Deck / patio", null], ["Storage", null], ["Other", null],
   ];
-  const WALK_ORDER = 14;          // the first 14 choices are Sue's usual walk-through
+  const WALK_ORDER = 0;           // no "Next room" suggestion: her main rooms are printed on the sheet
   const ROOM_ALIASES = { master: "master", "masterbedroom": "master", "primary": "master", "masterbath": "master-bath", "ensuite": "master-bath",
     "living": "living", "dining": "dining", "family": "family", "bed2": "bed-2", "bed3": "bed-3", "bed4": "bed-4", "bedroom2": "bed-2",
     "bedroom3": "bed-3", "bedroom4": "bed-4", "yard": "backyard", "backyard": "backyard", "laundryroom": "laundry", "breakfast": "breakfast-area" };
@@ -83,14 +80,15 @@
   function roomGeom(L, n) {                 // n is 1-based
     const R = L.rooms, k = Math.ceil(n / R.perPage), j = (n - 1) % R.perPage;
     const cx = R.x, cy = R.firstTop + j * (R.h + R.gap), at = r => ({ x: cx + r.x, y: cy + r.y, w: r.w, h: r.h });
-    return { pageKey: "r" + k, card: { x: cx, y: cy, w: R.w, h: R.h }, name: at(R.name), notes: at(R.notes), photo: at(R.photo) };
+    return { pageKey: "r" + k, card: { x: cx, y: cy, w: R.w, h: R.h }, name: at(R.name), notes: at(R.notes), photo: at(R.photo), size: R.size ? at(R.size) : null };
   }
   const roomName = n => (cur && cur.text[`room-${n}-name`]) || "";
   function roomFields(n) {
     const g = roomGeom(cur.layout, n), nm = roomName(n) || `Room ${n}`;
     return [
       { id: `room-${n}-name`, kind: "room", room: n, pageKey: g.pageKey, lines: 1, label: `Room ${n}`, ...g.name },
-      { id: `room-${n}-notes`, kind: "text", room: n, pageKey: g.pageKey, lines: cur.layout.rooms.notesLines, label: `${nm}: notes`, ...g.notes },
+      { id: `room-${n}-notes`, kind: "text", room: n, pageKey: g.pageKey, lines: cur.layout.rooms.notesLines, label: `${nm}: details`, ...g.notes },
+      ...(g.size ? [{ id: `room-${n}-size`, kind: "text", room: n, pageKey: g.pageKey, lines: 1, label: `${nm}: size`, ...g.size }] : []),
     ];
   }
   const roomSlot = n => { const g = roomGeom(cur.layout, n); return { id: `room-${n}`, room: n, pageKey: g.pageKey, label: roomName(n) || `Room ${n}`, ...g.photo }; };
@@ -113,7 +111,7 @@
       const tx = await DB.get(`d:${id}:text`); if (tx && typeof tx === "object") cur.text = tx;
       const keys = (await DB.keys()).filter(k => String(k).startsWith(`d:${id}:p:`));
       for (const k of keys) { const list = asList(await DB.get(k)); if (list.length) cur.photos[String(k).slice(`d:${id}:p:`.length)] = list; }
-      if (layout.rooms) cur.rooms = Math.max(1, +(await DB.get(`d:${id}:rooms`)) || 0) || 1;
+      if (layout.rooms) cur.rooms = Math.max(0, +(await DB.get(`d:${id}:rooms`)) || 0);
     } catch (e) { console.warn("load failed", e); }
     if (layout.rooms) await migrateOldLeadPhotos();
     buildPages();
@@ -155,12 +153,12 @@
             p.el.insertBefore(im, p.tcanvas);
             const bar = el("button", "roombar"); bar.setAttribute("aria-label", `Pick room ${n}`);
             const barH = L.rooms.name.y * 2 + L.rooms.name.h;
-            Object.assign(bar.style, { left: pct(g.x, SHEET_W), top: pct(g.y, SHEET_H), width: pct(g.w, SHEET_W), height: pct(barH, SHEET_H) });
+            Object.assign(bar.style, { left: pct(g.x, SHEET_W), top: pct(g.y, SHEET_H), width: pct(L.rooms.nameBarW || g.w, SHEET_W), height: pct(barH, SHEET_H) });
             bar.onclick = () => openRoomPicker(n);
             p.el.append(bar);
           });
         }
-        const add = el("button", "addroom", "<b>＋</b> Add room");
+        const add = el("button", "addroom", "<b>＋</b> Add a room");
         add.onclick = addRoom; doc.append(add);
       } else makePage(entry.key, entry.bg, "fixed");
     }
@@ -283,9 +281,14 @@
     ctx.beginPath(); ctx.moveTo((f.x + f.w * 0.18) * k, (f.y + f.h * 0.55) * k);
     ctx.lineTo((f.x + f.w * 0.42) * k, (f.y + f.h * 0.8) * k); ctx.lineTo((f.x + f.w * 0.88) * k, (f.y + f.h * 0.18) * k); ctx.stroke();
   }
-  function drawTexts(ctx, key, k) {
+  function drawTexts(ctx, key, k, forPdf) {
     for (const f of fieldsOn(key)) {
-      const v = cur.text[f.id]; if (!v) continue;
+      const v = cur.text[f.id];
+      if (!v && f.kind === "room" && !forPdf) {
+        ctx.font = `italic ${12 * k}px ${FONT}`; ctx.fillStyle = "#8A6A22"; ctx.textBaseline = "alphabetic"; ctx.textAlign = "left";
+        ctx.fillText("Tap to name this room", (f.x + 2) * k, (f.y + f.h * 0.75) * k); continue;
+      }
+      if (!v) continue;
       if (f.kind === "check") drawTick(ctx, f, k); else drawFieldText(ctx, f, v, k, f.kind === "room");
     }
     const bn = cur.layout.banner, addr = cur.meta.name && cur.meta.name !== "Untitled" ? cur.meta.name : "";
@@ -329,8 +332,9 @@
   function openTextEditor(f) {
     const body = openModal(f.label);
     const ta = el("textarea", "dictate"); ta.rows = f.lines > 1 ? Math.min(8, f.lines * 2) : 2; ta.value = cur.text[f.id] || "";
+    ta.addEventListener("blur", () => { try { window.getSelection().removeAllRanges(); } catch (e) {} });
     ta.setAttribute("autocapitalize", "sentences"); ta.setAttribute("enterkeyhint", "done"); body.append(ta);
-    body.append(el("p", "tip", "Tap the 🎤 on the keyboard and talk, or type."));
+    body.append(el("p", "tip", "Type, or tap the 🎤 on the keyboard and talk. You can also write here with the Pencil."));
     const done = el("button", "big gold", "Done"); body.append(done);
     done.onclick = () => { closeModal(); setText(f, ta.value.trim()); };
     if (ta.value) { const clr = el("button", "big light", "Clear this box"); body.append(clr); clr.onclick = () => { closeModal(); setText(f, ""); }; }
@@ -367,7 +371,7 @@
   }
   function openRoomPicker(n) {
     const f = roomFields(n)[0];
-    const body = openModal(`Room ${n}: what room is this?`);
+    const body = openModal(`Added room ${n}: what room is this?`);
     if (!roomName(n)) {
       const used = new Set(range(cur.rooms).map(m => roomName(m)));
       const last = range(n - 1).reverse().map(m => ROOM_CHOICES.findIndex(c => c[0] === roomName(m))).find(i => i >= 0 && i < WALK_ORDER);
@@ -387,7 +391,7 @@
     const done = el("button", "big gold", "Use this name"); body.append(done);
     done.onclick = () => { closeModal(); setRoomName(n, ta.value.trim()); };
     ta.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); done.click(); } });
-    if (n === cur.rooms && cur.rooms > 1) {
+    if (n === cur.rooms) {
       const rm = el("button", "big danger", "Remove this room"); body.append(rm);
       rm.onclick = () => {
         if (!rm.dataset.armed) { rm.dataset.armed = "1"; rm.textContent = "Tap again to remove room, notes and photos"; return; }
@@ -403,7 +407,7 @@
   }
   async function removeLastRoom() {
     const n = cur.rooms, g = roomGeom(cur.layout, n);
-    delete cur.text[`room-${n}-name`]; delete cur.text[`room-${n}-notes`];
+    delete cur.text[`room-${n}-name`]; delete cur.text[`room-${n}-notes`]; delete cur.text[`room-${n}-size`];
     delete cur.photos[`room-${n}`]; await DB.del(`d:${cur.meta.id}:p:room-${n}`);
     cur.strokes[g.pageKey] = (cur.strokes[g.pageKey] || []).filter(st => !inRect(strokeCentre(st), g.card, 2));
     cur.rooms--; cur.undo = cur.undo.filter(a => (a.pageKey || a.page) !== g.pageKey && a.id !== `room-${n}`);
@@ -420,15 +424,24 @@
   const isPenLike = e => e.pointerType === "pen" || e.pointerType === "mouse";
   let lastPointerType = "";
 
+  function actOnField(f) {
+    if (f.kind === "check") setText(f, cur.text[f.id] ? "" : "x");
+    else if (f.kind === "room") openRoomPicker(f.room);
+    else if (f.kind === "choice") openChoicePicker(f);
+    else openTextEditor(f);
+  }
+  function isPencilTap(stroke, ms) {
+    if (ms > 350) return false;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const [x, y] of stroke.pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+    return x1 - x0 < 4 && y1 - y0 < 4;
+  }
   function bindInk(p) {
     const c = p.canvas;
     c.addEventListener("click", e => {
       if (!cur || lastPointerType !== "touch") return;     // Pencil taps are ink, not box taps
       const f = fieldAt(p.key, toSheet(p, e)); if (!f) return;
-      if (f.kind === "check") setText(f, cur.text[f.id] ? "" : "x");
-      else if (f.kind === "room") openRoomPicker(f.room);
-      else if (f.kind === "choice") openChoicePicker(f);
-      else openTextEditor(f);
+      actOnField(f);
     });
     c.addEventListener("pointerdown", e => {
       lastPointerType = e.pointerType;
@@ -437,7 +450,7 @@
       const pt = toSheet(p, e);
       if (tool === "pen") {
         const stroke = { pts: [pt] }; cur.strokes[p.key].push(stroke);
-        cur.drawing = { p, stroke, id: e.pointerId }; drawStroke(p.ctx, stroke, c.width / SHEET_W);
+        cur.drawing = { p, stroke, id: e.pointerId, t0: Date.now() }; drawStroke(p.ctx, stroke, c.width / SHEET_W);
       } else { cur.drawing = { p, erased: [], id: e.pointerId }; eraseAt(p, pt); }
     });
     c.addEventListener("pointermove", e => {
@@ -455,7 +468,15 @@
     });
     const end = e => {
       const d = cur && cur.drawing; if (!d || d.id !== e.pointerId) return;
-      cur.drawing = null; cur.lastPenUp = Date.now();
+      const now = Date.now(), quiet = now - (cur.lastPenUp || 0) > 1200;     // not in the middle of writing
+      cur.drawing = null; cur.lastPenUp = now;
+      if (d.stroke && quiet && isPencilTap(d.stroke, now - d.t0)) {
+        const f = fieldAt(p.key, d.stroke.pts[0]);
+        if (f) {                                   // drop the dot, open the box instead
+          const l = cur.strokes[p.key]; const i = l.lastIndexOf(d.stroke); if (i >= 0) l.splice(i, 1); redraw(p.key);
+          actOnField(f); return;
+        }
+      }
       if (d.stroke) { pushUndo({ type: "ink", pageKey: p.key, stroke: d.stroke }); scheduleSave(); }
       else if (d.erased.length) { pushUndo({ type: "erase", pageKey: p.key, items: d.erased }); scheduleSave(); }
     };
@@ -540,7 +561,7 @@
   function openPhotoMenu(id) {
     const slot = slotById(id); if (!slot) return;
     const n = (cur.photos[id] || []).length, lbl = slotLabel(slot);
-    const body = openModal(/^photo/i.test(lbl) ? lbl : `${lbl}: photos`);
+    const body = openModal(/photo/i.test(lbl) ? lbl : `${lbl}: photos`);
     const btn = (html, cls, fn) => { const b = el("button", "big " + cls, html); b.onclick = fn; body.append(b); };
     btn(ICON_CAM.replace("<svg", '<svg width="24" height="24" style="fill:none;stroke:currentColor;stroke-width:1.8"') + (n ? "Take another photo" : "Take photo"), "", () => {
       pickCamera(id);
@@ -659,7 +680,7 @@
       }
       ctx.strokeStyle = "#B9BFC9"; ctx.lineWidth = scale * 0.75; ctx.strokeRect(bx, by, bw, bh);
     }
-    drawTexts(ctx, p.key, scale);
+    drawTexts(ctx, p.key, scale, true);
     for (const s of cur.strokes[p.key] || []) drawStroke(ctx, s, scale);
     return c;
   }
@@ -733,7 +754,7 @@
   const fmtDate = t => new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   function renderHome() {}
   function openForms() {
-    const body = openModal("Your lead sheets");
+    const body = openModal("Your consultations");
     const sorted = docs.slice().sort((a, b) => b.updated - a.updated);
     body.append(el("p", "tip", "Everything saves as you go. Tap a property to open it and keep editing. No PDF needed."));
     const list = el("div", "forms"); body.append(list);
@@ -745,7 +766,7 @@
       const del = el("button", "fdel", "Delete"); del.onclick = () => confirmDelete(d);
       row.append(open, del); list.append(row);
     }
-    const nb = el("button", "big gold", "＋ New lead sheet"); nb.onclick = newSheet; body.append(nb);
+    const nb = el("button", "big gold", "＋ New consultation"); nb.onclick = newSheet; body.append(nb);
     body.append(el("p", "ver", "Version " + APP_VERSION));
   }
 
@@ -818,7 +839,7 @@
     docs.push(meta); await saveDocs(); await leaveDoc(); await openDoc(meta);
     if (leadId) toast(copied ? `Copied ${copied} item${copied > 1 ? "s" : ""} from the Marketing Consultation, rooms and photos included.`
                              : "Linked to the Marketing Consultation. Its photos are in each photo box.");
-    else if (docs.length > 1) toast("New lead sheet started. The one you were on is saved under Forms.");
+    else if (docs.length > 1) toast("New consultation started. The one you were on is saved under Forms.");
   }
 
   function nameDialog(title, initial, cta, onOk, extra) {
@@ -830,7 +851,7 @@
     setTimeout(() => { try { $("#pname").focus(); } catch (e) {} }, 50);
   }
   function newSheet() {
-    nameDialog("New lead sheet", "", "Start", name => createDoc("sheet", name));
+    nameDialog("New Marketing Consultation", "", "Start", name => createDoc("sheet", name));
     $("#sheetBody").insertBefore(el("p", "tip", "The sheet you're on stays saved. Find it any time under Forms. The address is optional; you can write it on page 1."), $("#sheetBody").firstChild);
   }
   function newDetails() {
@@ -857,7 +878,7 @@
   }
   function confirmDelete(d) {
     const body = openModal(`Delete "${d.name}"?`);
-    body.innerHTML = `<p>This removes this lead sheet and its photos from this iPad. It can't be undone. Save the PDF first if you need it.</p>`;
+    body.innerHTML = `<p>This removes this consultation and its photos from this iPad. It can't be undone. Save the PDF first if you need it.</p>`;
     const b = el("button", "big danger", "Delete"); body.append(b);
     const back = el("button", "big light", "Keep it"); back.onclick = openForms; body.append(back);
     b.onclick = async () => {
@@ -888,7 +909,10 @@
     if (onModalClose) { onModalClose(); onModalClose = null; }
     $("#sheetTitle").textContent = title; const body = $("#sheetBody"); body.innerHTML = ""; $("#sheet").hidden = false; return body;
   }
-  function closeModal() { $("#sheet").hidden = true; if (onModalClose) { onModalClose(); onModalClose = null; } }
+  function closeModal() {
+    try { const a = document.activeElement; if (a && a !== document.body && a.blur) a.blur(); } catch (e) {}
+    $("#sheet").hidden = true; if (onModalClose) { onModalClose(); onModalClose = null; }
+  }
   let toastTimer;
   function toast(msg) { const t = $("#toast"); t.textContent = msg; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => t.hidden = true, 4200); }
   function setTool(t) { tool = t; $("#tPen").classList.toggle("on", t === "pen"); $("#tEraser").classList.toggle("on", t === "eraser"); }
@@ -896,15 +920,17 @@
   /* ---------------- updates ---------------- */
   // What's new, shown once the first time each version opens. Newest first; keep it short and in Sue's words.
   const WHATS_NEW = [
-    ["2.0 · Dec 8, 2026", [
-      "Several photos per room. They all show in the photo box. Tap the box to add more.",
-      "Tap any box with your finger to type or dictate. Tap a tick box to tick it. The Pencil still writes anywhere.",
-      "Forms (top right) keeps every property. Open one any time and keep editing. No PDF needed.",
-      "New starts a fresh sheet and keeps the one you were on.",
-      "Page 2: Age of home, Source for square footage, Year purchased, and a Fireplace pick list.",
-      "When there's an update, a gold bar tells you. Tap it to update.",
+    ["3 · Dec 8, 2026", [
+      "Apple Pencil: write anywhere on the sheet. A single Pencil tap on a box opens it to type or dictate; a tap on a tick box ticks it.",
+      "Finger: tap any box to type or dictate (the 🎤 on the keyboard).",
+      "It's now called Marketing Consultation.",
+      "Appointment (time / place) and Date are at the top of page 1.",
+      "Master is now Primary bedroom; Master bath is Primary ensuite.",
+      "Add a room: tap \"+ Add a room\" after the last page. Name it, add size, details and photos.",
+      "Page 5: a bigger Additional notes box and an Additional photos box for anything that doesn't fit elsewhere.",
     ]],
   ];
+
   function showUpdateBar() {
     const bar = $("#updbar"); if (!bar || !bar.hidden) return;
     bar.hidden = false;
@@ -932,7 +958,7 @@
       const id = "earlier", now = Date.now();
       if (hasInk) await DB.set(`d:${id}:ink`, ink);
       for (const k of photoKeys) { const b = await DB.get(k); if (b) await DB.set(`d:${id}:p:${String(k).slice(6)}`, [b]); }
-      if (!docs.some(d => d.id === id)) docs.push({ id, type: "sheet", name: "Lead sheet (started before Dec 8)", created: now, updated: now });
+      if (!docs.some(d => d.id === id)) docs.push({ id, type: "sheet", name: "Consultation (started before Dec 8)", created: now, updated: now });
       await saveDocs();
     }
     await DB.set("earlier-adopted", Date.now());

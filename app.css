@@ -104,3 +104,12 @@ textarea.dictate { width: 100%; font: 19px/1.4 -apple-system, "Helvetica Neue", 
   border: 0; padding: 14px 18px; background: var(--gold); color: #fff; font-size: 16px; font-weight: 700; text-align: center; box-shadow: 0 3px 10px rgba(0,0,0,.2); }
 .updbar[hidden] { display: none; }
 ul.news { margin: 4px 0 12px 20px; padding: 0; } ul.news li { margin: 0 0 8px; line-height: 1.4; }
+
+/* ---------- version 3: rooms she adds ---------- */
+.page img.roomcard { position: absolute; pointer-events: none; -webkit-user-drag: none; }
+.roombar { position: absolute; z-index: 3; background: transparent; border: 0; padding: 0; cursor: pointer; }
+.roombar:active { background: rgba(184,144,58,.12); }
+.addroom { display: block; width: min(calc(100vw - 16px), 1100px); margin: -4px auto 22px; height: 64px; border: 2.5px dashed var(--gold);
+  border-radius: 14px; background: #FBF8F1; color: #8A6A22; font-size: 18px; font-weight: 700; }
+.addroom b { font-size: 22px; margin-right: 4px; }
+@media (max-width: 700px) { .brand { display: none; } }
