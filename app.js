@@ -3,7 +3,7 @@
    box types or dictates, ticks a box, or opens a pick list. Several photos per room. Every property is kept
    (Forms). Works offline. Exports PDF. Engine shared with STG Field Notes. */
 (() => {
-  const APP_VERSION = "3 · Dec 8, 2026";
+  const APP_VERSION = "3.1 · Dec 8, 2026";
   "use strict";
 
   const SHEET_W = 816, SHEET_H = 1056;
@@ -76,11 +76,28 @@
   const inkToMap = v => Array.isArray(v) ? Object.fromEntries(v.map((s, i) => ["f" + i, Array.isArray(s) ? s : []])) : (v && typeof v === "object" ? v : {});
   const asList = v => v ? (Array.isArray(v) ? v.filter(Boolean) : [v]) : [];
 
-  /* ---------------- room geometry (Listing Lead) ---------------- */
+  /* ---------------- rooms she adds: they follow "Additional" on page 5, then the notes & photos section ---------------- */
+  // Everything after the printed rooms flows: added room rows first, then the Additional notes & photos section.
+  // Rows that don't fit go onto "Rooms (continued)" pages; the section goes onto a blank page if it doesn't fit.
+  function flow(L, rooms) {
+    const R = L.rooms, F = R.flow;
+    let key = F.startKey, y = F.startY, k = 0;
+    const pos = [], pages = [];
+    const newPage = kind => { k++; key = "r" + k; y = kind === "rooms" ? F.contTop : F.blankTop; pages.push({ key, bg: kind === "rooms" ? R.bg : R.blankBg }); };
+    for (let n = 1; n <= rooms; n++) { if (y + R.h > F.limit) newPage("rooms"); pos[n] = { pageKey: key, y }; y += R.h; }
+    if (y + R.notesCard.h > F.limit) newPage("blank");
+    return { pos, notes: { pageKey: key, y }, pages };
+  }
   function roomGeom(L, n) {                 // n is 1-based
-    const R = L.rooms, k = Math.ceil(n / R.perPage), j = (n - 1) % R.perPage;
-    const cx = R.x, cy = R.firstTop + j * (R.h + R.gap), at = r => ({ x: cx + r.x, y: cy + r.y, w: r.w, h: r.h });
-    return { pageKey: "r" + k, card: { x: cx, y: cy, w: R.w, h: R.h }, name: at(R.name), notes: at(R.notes), photo: at(R.photo), size: R.size ? at(R.size) : null };
+    const R = L.rooms, at0 = flow(L, Math.max(n, cur ? cur.rooms : n)).pos[n];
+    const cx = R.x, cy = at0.y, at = r => ({ x: cx + r.x, y: cy + r.y, w: r.w, h: r.h });
+    return { pageKey: at0.pageKey, card: { x: cx, y: cy, w: R.w, h: R.h }, name: at(R.name), notes: at(R.notes), photo: at(R.photo), size: R.size ? at(R.size) : null };
+  }
+  function notesGeom(L, rooms) {
+    const N = L.rooms.notesCard, at0 = flow(L, rooms).notes, x = L.rooms.x;
+    return { pageKey: at0.pageKey, card: { x, y: at0.y, w: L.rooms.w, h: N.h },
+      field: { id: "additional-notes", kind: "text", lines: 5, label: "Additional notes (anything that doesn't fit above)", pageKey: at0.pageKey, x: x + N.notes.x, y: at0.y + N.notes.y, w: N.notes.w, h: N.notes.h },
+      slot: { id: "extra-photos", room: "Additional photos", label: "Additional photos", pageKey: at0.pageKey, x: x + N.photo.x, y: at0.y + N.photo.y, w: N.photo.w, h: N.photo.h } };
   }
   const roomName = n => (cur && cur.text[`room-${n}-name`]) || "";
   function roomFields(n) {
@@ -93,8 +110,8 @@
   }
   const roomSlot = n => { const g = roomGeom(cur.layout, n); return { id: `room-${n}`, room: n, pageKey: g.pageKey, label: roomName(n) || `Room ${n}`, ...g.photo }; };
   const range = n => Array.from({ length: n }, (_, i) => i + 1);
-  const allFields = () => [...(cur.layout.fields || []), ...(cur.layout.rooms ? range(cur.rooms).flatMap(roomFields) : [])];
-  const allSlots = () => [...(cur.layout.slots || []), ...(cur.layout.rooms ? range(cur.rooms).map(roomSlot) : [])];
+  const allFields = () => [...(cur.layout.fields || []), ...(cur.layout.rooms ? [...range(cur.rooms).flatMap(roomFields), notesGeom(cur.layout, cur.rooms).field] : [])];
+  const allSlots = () => [...(cur.layout.slots || []), ...(cur.layout.rooms ? [...range(cur.rooms).map(roomSlot), notesGeom(cur.layout, cur.rooms).slot] : [])];
   const fieldsOn = key => allFields().filter(f => f.pageKey === key);
   const slotsOn = key => allSlots().filter(s => s.pageKey === key);
   const slotById = id => allSlots().find(s => s.id === id);
@@ -142,25 +159,28 @@
     doc.innerHTML = ""; cur.pages = [];
     const L = cur.layout;
     for (const entry of L.pageList) {
-      if (entry.dynamic === "rooms") {
-        const nPages = Math.ceil(cur.rooms / L.rooms.perPage);
-        for (let k = 1; k <= nPages; k++) {
-          const p = makePage("r" + k, L.rooms.bg, "rooms");
-          range(cur.rooms).filter(n => roomGeom(L, n).pageKey === p.key).forEach(n => {
-            const g = roomGeom(L, n).card;
-            const im = el("img", "roomcard"); im.src = L.rooms.card; im.alt = ""; im.draggable = false;
-            Object.assign(im.style, { left: pct(g.x, SHEET_W), top: pct(g.y, SHEET_H), width: pct(g.w, SHEET_W), height: pct(g.h, SHEET_H) });
-            p.el.insertBefore(im, p.tcanvas);
-            const bar = el("button", "roombar"); bar.setAttribute("aria-label", `Pick room ${n}`);
-            const barH = L.rooms.name.y * 2 + L.rooms.name.h;
-            Object.assign(bar.style, { left: pct(g.x, SHEET_W), top: pct(g.y, SHEET_H), width: pct(L.rooms.nameBarW || g.w, SHEET_W), height: pct(barH, SHEET_H) });
-            bar.onclick = () => openRoomPicker(n);
-            p.el.append(bar);
-          });
-        }
-        const add = el("button", "addroom", "<b>＋</b> Add a room");
-        add.onclick = addRoom; doc.append(add);
-      } else makePage(entry.key, entry.bg, "fixed");
+      if (entry.dynamic === "rooms") flow(L, cur.rooms).pages.forEach(pg => makePage(pg.key, pg.bg, "flow"));
+      else makePage(entry.key, entry.bg, "fixed");
+    }
+    if (L.rooms) {
+      const card = (src, g, cls) => {
+        const p = pageByKey(g.pageKey); if (!p) return null;
+        const im = el("img", "roomcard " + (cls || "")); im.src = src; im.alt = ""; im.draggable = false;
+        Object.assign(im.style, { left: pct(g.card.x, SHEET_W), top: pct(g.card.y, SHEET_H), width: pct(g.card.w, SHEET_W), height: pct(g.card.h, SHEET_H) });
+        p.el.insertBefore(im, p.tcanvas); return p;
+      };
+      range(cur.rooms).forEach(n => {
+        const g = roomGeom(L, n), p = card(roomCardSrc(n), g); if (!p) return;
+        const bar = el("button", "roombar"); bar.setAttribute("aria-label", `Name room ${n}`);
+        const barH = L.rooms.name.y * 2 + L.rooms.name.h;
+        Object.assign(bar.style, { left: pct(g.card.x, SHEET_W), top: pct(g.card.y, SHEET_H), width: pct(L.rooms.nameBarW || g.card.w, SHEET_W), height: pct(barH, SHEET_H) });
+        bar.onclick = () => openRoomPicker(n); p.el.append(bar);
+      });
+      card(L.rooms.notesCard.src, notesGeom(L, cur.rooms));
+      // "Add a room" sits right after the last room (or after page 5)
+      const last = pageByKey(cur.rooms ? roomGeom(L, cur.rooms).pageKey : L.rooms.flow.startKey);
+      const add = el("button", "addroom", "<b>＋</b> Add a room <small>(goes after the last room, before the notes)</small>");
+      add.onclick = addRoom; last.el.after(add);
     }
     for (const s of allSlots()) {
       const p = cur.pages.find(q => q.key === s.pageKey); if (!p) continue;
@@ -171,13 +191,12 @@
     }
     cur.pages.forEach(p => { ro.observe(p.el); sizeCanvas(p, true); });
   }
+  const roomCardSrc = n => (n % 2 ? cur.layout.rooms.cardAlt : cur.layout.rooms.card);   // alternate like her rows (Additional is beige)
   function makePage(key, bgSrc, kind) {
     const pe = el("section", "page"); pe.dataset.key = key;
     const bg = el("img", "bg"); bg.src = bgSrc; bg.alt = ""; bg.draggable = false;
     const tcanvas = el("canvas", "txt"), canvas = el("canvas", "ink");
-    pe.append(bg, tcanvas, canvas);
-    const before = $("#doc .addroom");
-    if (kind === "rooms" && before) $("#doc").insertBefore(pe, before); else $("#doc").append(pe);
+    pe.append(bg, tcanvas, canvas); $("#doc").append(pe);
     const p = { key, kind, el: pe, bg, canvas, ctx: canvas.getContext("2d"), tcanvas, tctx: tcanvas.getContext("2d") };
     if (!cur.strokes[key]) cur.strokes[key] = [];
     cur.pages.push(p); bindInk(p);
@@ -362,8 +381,21 @@
   }
 
   /* ---------------- rooms ---------------- */
+  // When rooms are added or removed the notes & photos section moves; Pencil writing inside it moves too.
+  function moveNotesInk(from, to) {
+    const a = notesGeom(cur.layout, from), b = notesGeom(cur.layout, to);
+    if (a.pageKey === b.pageKey && a.card.y === b.card.y) return;
+    const src = cur.strokes[a.pageKey] || [], keep = [], moving = [];
+    src.forEach(st => (st.pts && st.pts.length && inRect(strokeCentre(st), a.card, 2) ? moving : keep).push(st));
+    if (!moving.length) return;
+    cur.strokes[a.pageKey] = keep;
+    const dy = b.card.y - a.card.y;
+    (cur.strokes[b.pageKey] = cur.strokes[b.pageKey] || []).push(...moving.map(st => ({ pts: st.pts.map(([x, y, pr]) => [x, y + dy, pr]) })));
+    cur.undo = cur.undo.filter(u => u.type !== "ink" && u.type !== "erase");
+  }
   async function addRoom() {
-    cur.rooms++; await DB.set(`d:${cur.meta.id}:rooms`, cur.rooms); touch();
+    moveNotesInk(cur.rooms, cur.rooms + 1);
+    cur.rooms++; await DB.set(`d:${cur.meta.id}:rooms`, cur.rooms); await DB.set(`d:${cur.meta.id}:ink`, cur.strokes); touch();
     const n = cur.rooms; buildPages();
     const g = roomGeom(cur.layout, n), p = pageByKey(g.pageKey);
     if (p) { const r = p.el.getBoundingClientRect(); window.scrollBy({ top: r.top + r.height * (g.card.y / SHEET_H) - 90, behavior: "smooth" }); }
@@ -410,9 +442,9 @@
     delete cur.text[`room-${n}-name`]; delete cur.text[`room-${n}-notes`]; delete cur.text[`room-${n}-size`];
     delete cur.photos[`room-${n}`]; await DB.del(`d:${cur.meta.id}:p:room-${n}`);
     cur.strokes[g.pageKey] = (cur.strokes[g.pageKey] || []).filter(st => !inRect(strokeCentre(st), g.card, 2));
-    cur.rooms--; cur.undo = cur.undo.filter(a => (a.pageKey || a.page) !== g.pageKey && a.id !== `room-${n}`);
+    cur.undo = cur.undo.filter(a => (a.pageKey || a.page) !== g.pageKey && a.id !== `room-${n}`);
+    moveNotesInk(cur.rooms, cur.rooms - 1); cur.rooms--;
     await DB.set(`d:${cur.meta.id}:rooms`, cur.rooms); await saveText(); await DB.set(`d:${cur.meta.id}:ink`, cur.strokes);
-    if (!range(cur.rooms).some(m => roomGeom(cur.layout, m).pageKey === g.pageKey)) delete cur.strokes[g.pageKey];
     buildPages(); toast("Room removed.");
   }
 
@@ -659,10 +691,10 @@
     const c = el("canvas"); c.width = SHEET_W * scale; c.height = SHEET_H * scale;
     const ctx = c.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
     ctx.drawImage(p.bg.complete && p.bg.naturalWidth ? p.bg : await loadImg(p.bg.src), 0, 0, c.width, c.height);
-    if (p.kind === "rooms") {
-      const card = await loadImg(cur.layout.rooms.card);
-      range(cur.rooms).map(n => roomGeom(cur.layout, n)).filter(g => g.pageKey === p.key)
-        .forEach(g => ctx.drawImage(card, g.card.x * scale, g.card.y * scale, g.card.w * scale, g.card.h * scale));
+    if (cur.layout.rooms) {
+      const draw = async (src, g) => { if (g.pageKey === p.key) ctx.drawImage(await loadImg(src), g.card.x * scale, g.card.y * scale, g.card.w * scale, g.card.h * scale); };
+      for (const n of range(cur.rooms)) await draw(roomCardSrc(n), roomGeom(cur.layout, n));
+      await draw(cur.layout.rooms.notesCard.src, notesGeom(cur.layout, cur.rooms));
     }
     for (const s of slotsOn(p.key)) {
       const list = cur.photos[s.id] || []; if (!list.length) continue;
@@ -920,6 +952,10 @@
   /* ---------------- updates ---------------- */
   // What's new, shown once the first time each version opens. Newest first; keep it short and in Sue's words.
   const WHATS_NEW = [
+    ["3.1 · Dec 8, 2026", [
+      "Rooms you add now go right after Additional on page 5, before the notes and photos.",
+      "The Additional notes & photos section moves down to follow the last room. Anything written in it moves with it.",
+    ]],
     ["3 · Dec 8, 2026", [
       "Apple Pencil: write anywhere on the sheet. A single Pencil tap on a box opens it to type or dictate; a tap on a tick box ticks it.",
       "Finger: tap any box to type or dictate (the 🎤 on the keyboard).",
@@ -939,9 +975,11 @@
   function showWhatsNew() {
     let seen = null; try { seen = localStorage.getItem("seen-version"); localStorage.setItem("seen-version", APP_VERSION); } catch (e) { return; }
     if (seen === APP_VERSION) return;
-    const notes = WHATS_NEW.find(w => w[0] === APP_VERSION); if (!notes) return;
+    // everything new since the version she last saw (all of it if she skipped one)
+    const upto = WHATS_NEW.findIndex(w => w[0] === seen), items = (upto < 0 ? WHATS_NEW : WHATS_NEW.slice(0, upto)).flatMap(w => w[1]);
+    if (!items.length) return;
     const body = openModal(`Updated: Version ${APP_VERSION}`);
-    body.innerHTML = `<ul class="news">${notes[1].map(t => `<li>${esc(t)}</li>`).join("")}</ul>`;
+    body.innerHTML = `<ul class="news">${items.map(t => `<li>${esc(t)}</li>`).join("")}</ul>`;
     const ok = el("button", "big gold", "Got it"); ok.onclick = closeModal; body.append(ok);
   }
 
