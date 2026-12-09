@@ -3,7 +3,7 @@
    box types or dictates, ticks a box, or opens a pick list. Several photos per room. Every property is kept
    (Forms). Works offline. Exports PDF. Engine shared with STG Field Notes. */
 (() => {
-  const APP_VERSION = "3.1 · Dec 8, 2026";
+  const APP_VERSION = "3.2 · Dec 8, 2026";
   "use strict";
 
   const SHEET_W = 816, SHEET_H = 1056;
@@ -308,7 +308,7 @@
         ctx.fillText("Tap to name this room", (f.x + 2) * k, (f.y + f.h * 0.75) * k); continue;
       }
       if (!v) continue;
-      if (f.kind === "check") drawTick(ctx, f, k); else drawFieldText(ctx, f, v, k, f.kind === "room");
+      if (f.kind === "check") drawTick(ctx, f, k); else drawFieldText(ctx, f, f.kind === "date" ? fmtDay(v) : v, k, f.kind === "room");
     }
     const bn = cur.layout.banner, addr = cur.meta.name && cur.meta.name !== "Untitled" ? cur.meta.name : "";
     if (bn && addr && key === "f0") {
@@ -378,6 +378,42 @@
       ta.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); use.click(); } });
     }
     if (curV) { const clr = el("button", "big light", "Clear"); body.append(clr); clr.onclick = () => { closeModal(); setText(f, ""); }; }
+  }
+
+  /* ---------------- dates: pick month and day, year filled in ---------------- */
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const isoDay = v => /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v || ""));
+  function fmtDay(v) { const m = isoDay(v); return m ? `${MONTHS[+m[2] - 1]} ${+m[3]}, ${m[1]}` : v; }
+  const daysIn = (y, m) => new Date(y, m, 0).getDate();          // m is 1-12
+  function openDatePicker(f) {
+    const now = new Date(), m0 = isoDay(cur.text[f.id]);
+    let y = m0 ? +m0[1] : now.getFullYear(), mo = m0 ? +m0[2] : 0, dd = m0 ? +m0[3] : 0;
+    const body = openModal(f.label.replace(/\s*\(.*\)$/, ""));
+    if (cur.text[f.id] && !m0) body.append(el("p", "tip", `Written before: ${esc(cur.text[f.id])}`));
+    body.append(el("div", "lbl2", "Month"));
+    const mg = el("div", "roomgrid monthgrid"); body.append(mg);
+    body.append(el("div", "lbl2", "Day"));
+    const dg = el("div", "daygrid"); body.append(dg);
+    body.append(el("div", "lbl2", "Year"));
+    const yr = el("div", "yearrow"); body.append(yr);
+    const out = el("p", "datepreview"); body.append(out);
+    const save = el("button", "big gold", "Save date"); body.append(save);
+    const row = el("div", "daterow"); body.append(row);
+    const today = el("button", "big light", "Today"); row.append(today);
+    if (cur.text[f.id]) { const clr = el("button", "big light", "Clear"); row.append(clr); clr.onclick = () => { closeModal(); setText(f, ""); }; }
+    const iso = () => `${y}-${String(mo).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
+    const paint = () => {
+      mg.innerHTML = ""; MONTHS.forEach((name, i) => { const b = el("button", "rchoice" + (mo === i + 1 ? " sel" : ""), name); b.onclick = () => { mo = i + 1; paint(); }; mg.append(b); });
+      const n = mo ? daysIn(y, mo) : 31; if (dd > n) dd = n;
+      dg.innerHTML = ""; for (let d = 1; d <= n; d++) { const b = el("button", "dchoice" + (dd === d ? " sel" : ""), String(d)); b.onclick = () => { dd = d; paint(); }; dg.append(b); }
+      yr.innerHTML = "";
+      const minus = el("button", "rchoice", "−"), plus = el("button", "rchoice", "+"), lab = el("b", "", String(y));
+      minus.onclick = () => { y--; paint(); }; plus.onclick = () => { y++; paint(); }; yr.append(minus, lab, plus);
+      save.disabled = !(mo && dd); out.textContent = mo && dd ? fmtDay(iso()) : "Pick a month and a day";
+    };
+    save.onclick = () => { if (!(mo && dd)) return; closeModal(); setText(f, iso()); };
+    today.onclick = () => { closeModal(); setText(f, `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`); };
+    paint();
   }
 
   /* ---------------- rooms ---------------- */
@@ -460,6 +496,7 @@
     if (f.kind === "check") setText(f, cur.text[f.id] ? "" : "x");
     else if (f.kind === "room") openRoomPicker(f.room);
     else if (f.kind === "choice") openChoicePicker(f);
+    else if (f.kind === "date") openDatePicker(f);
     else openTextEditor(f);
   }
   function isPencilTap(stroke, ms) {
@@ -952,6 +989,9 @@
   /* ---------------- updates ---------------- */
   // What's new, shown once the first time each version opens. Newest first; keep it short and in Sue's words.
   const WHATS_NEW = [
+    ["3.2 · Dec 8, 2026", [
+      "Date (top of page 1): tap it, pick the month and the day. The year is already filled in. Or tap Today.",
+    ]],
     ["3.1 · Dec 8, 2026", [
       "Rooms you add now go right after Additional on page 5, before the notes and photos.",
       "The Additional notes & photos section moves down to follow the last room. Anything written in it moves with it.",
