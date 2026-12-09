@@ -27,14 +27,18 @@
   </div>
   <div class="right">
     <span id="saved" class="saved"></span>
+    <button id="bForms" class="plain">Forms</button>
     <button id="bNew" class="plain">New</button>
     <button id="bSave" class="gold">Save PDF</button>
   </div>
 </header>
 
+<button id="updbar" class="updbar" hidden>A new version is ready. Tap here to update. Your work is saved.</button>
+
 <main id="doc"></main>
 
 <input id="camInput" type="file" accept="image/*" capture="environment" hidden>
+<input id="libInput" type="file" accept="image/*" multiple hidden>
 
 <div id="sheet" class="modal" hidden>
   <div class="card" role="dialog">
