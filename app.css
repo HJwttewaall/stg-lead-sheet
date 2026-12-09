@@ -123,3 +123,22 @@ ul.news { margin: 4px 0 12px 20px; padding: 0; } ul.news li { margin: 0 0 8px; l
 .card p.datepreview { margin: 4px 0 0; font-size: 18px; font-weight: 700; color: var(--navy); text-align: center; }
 .daterow { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .big:disabled { opacity: .45; }
+
+/* ---------- 3.4: Save & exit, list of consultations ---------- */
+body.at-home .edit-only, body.editing .home-only { display: none !important; }
+#home { padding: calc(var(--bar-h) + env(safe-area-inset-top) + 24px) 16px 40px; max-width: 760px; margin: 0 auto; }
+#home h2 { font-size: 20px; margin: 28px 0 4px; } #home .hint { margin: 0 0 12px; color: var(--muted); font-size: 15px; }
+.newcard { display: flex; flex-direction: column; gap: 6px; width: 100%; text-align: left; background: #fff; border: 2px solid var(--gold); border-radius: 16px;
+  padding: 20px 22px; box-shadow: 0 2px 10px rgba(27,42,73,.12); color: var(--navy); }
+.newcard b { font-size: 21px; } .newcard small { color: var(--muted); font-size: 15px; }
+#list { display: flex; flex-direction: column; gap: 10px; }
+#list .frow { background: #fff; border-radius: 14px; padding: 8px; box-shadow: 0 1px 6px rgba(27,42,73,.1); }
+#list .fopen { border: 0; padding: 8px 10px; } #list .fopen b { font-size: 18px; }
+.fgo { border: 0; background: var(--gold); color: #fff; font-weight: 700; border-radius: 12px; padding: 0 20px; font-size: 16px; }
+.empty-list { background: #fff; border-radius: 14px; padding: 22px; color: var(--muted); font-size: 16px; text-align: center; }
+#home .ver { text-align: center; font-size: 12px; color: #8C96A8; margin-top: 28px; }
+.saved { font-size: 13px; opacity: .85; min-width: 0; white-space: nowrap; }
+.plain.exit { border-color: rgba(255,255,255,.7); font-weight: 700; }
+.plain, .gold, .tool { white-space: nowrap; }
+@media (max-width: 960px) { body.editing .brand { display: none; } .tool { padding: 0 11px; } }
+@media (max-width: 860px) { .tool span { display: none; } }

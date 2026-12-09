@@ -14,10 +14,10 @@
 <link rel="icon" href="icon-192.png">
 <link rel="stylesheet" href="app.css">
 </head>
-<body>
+<body class="at-home">
 <header id="bar">
   <div class="brand"><b>STG</b> Marketing Consultation</div>
-  <div class="tools">
+  <div class="tools edit-only">
     <button id="tPen" class="tool on" aria-label="Pen">
       <svg viewBox="0 0 24 24"><path d="M3 21l3.8-1 11-11-2.8-2.8-11 11L3 21z"/><path d="M14.5 5.5l2.8 2.8 1.9-1.9a1 1 0 000-1.4l-1.4-1.4a1 1 0 00-1.4 0l-1.9 1.9z"/></svg><span>Pen</span></button>
     <button id="tEraser" class="tool" aria-label="Eraser">
@@ -25,9 +25,9 @@
     <button id="tUndo" class="tool" aria-label="Undo">
       <svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 010 11H11"/></svg><span>Undo</span></button>
   </div>
-  <div class="right">
+  <div class="right edit-only">
     <span id="saved" class="saved"></span>
-    <button id="bForms" class="plain">Forms</button>
+    <button id="bExit" class="plain exit">Save &amp; exit</button>
     <button id="bNew" class="plain">New</button>
     <button id="bSave" class="gold">Save PDF</button>
   </div>
@@ -35,7 +35,15 @@
 
 <button id="updbar" class="updbar" hidden>A new version is ready. Tap here to update. Your work is saved.</button>
 
-<main id="doc"></main>
+<main id="home" class="home-only">
+  <button id="homeNew" class="newcard"><b>＋ New Marketing Consultation</b><small>Starts with today's date. Everything saves as you go.</small></button>
+  <h2>Your consultations</h2>
+  <p class="hint">Tap one to open it. It opens where you stopped.</p>
+  <div id="list"></div>
+  <p id="ver" class="ver"></p>
+</main>
+
+<main id="doc" class="edit-only"></main>
 
 <input id="camInput" type="file" accept="image/*" capture="environment" hidden>
 <input id="libInput" type="file" accept="image/*" multiple hidden>

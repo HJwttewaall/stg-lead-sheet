@@ -3,7 +3,7 @@
    box types or dictates, ticks a box, or opens a pick list. Several photos per room. Every property is kept
    (Forms). Works offline. Exports PDF. Engine shared with STG Field Notes. */
 (() => {
-  const APP_VERSION = "3.3 · Dec 8, 2026";
+  const APP_VERSION = "3.4 · Dec 8, 2026";
   "use strict";
 
   const SHEET_W = 816, SHEET_H = 1056;
@@ -136,6 +136,32 @@
     document.body.className = "editing";
     window.scrollTo({ top: 0 });
     try { localStorage.setItem("last-doc", meta.id); } catch (e) {}
+    const spot = meta.spot;
+    if (spot && spot.key) {
+      setTimeout(() => {
+        const p = pageByKey(spot.key); if (!p) return;
+        const r = p.el.getBoundingClientRect();
+        window.scrollTo({ top: Math.max(0, window.scrollY + r.top + r.height * (spot.frac || 0) - barH() - 8) });
+        toast(`Picked up where you left off${spot.n > 1 ? ` on page ${spot.n}` : ""}. Everything is saved.`);
+      }, 120);
+    }
+  }
+  // where she is: the page under the top bar, and how far down it
+  const barH = () => { const b = $("#bar"); return b ? b.getBoundingClientRect().height : 64; };
+  function spotNow() {
+    if (!cur) return null;
+    const y = barH() + 10;
+    for (let i = 0; i < cur.pages.length; i++) {
+      const r = cur.pages[i].el.getBoundingClientRect();
+      if (r.bottom > y) return { key: cur.pages[i].key, n: i + 1, frac: Math.max(0, Math.min(1, (y - r.top) / r.height)) };
+    }
+    return null;
+  }
+  let spotTimer = null;
+  function rememberSpot(now) {
+    clearTimeout(spotTimer);
+    const go = () => { const s = spotNow(); if (s && cur) { cur.meta.spot = s; saveDocs(); } };
+    if (now) go(); else spotTimer = setTimeout(go, 500);
   }
 
   // Earlier Listing Leads had 6 numbered photo boxes; turn each into a room card.
@@ -242,7 +268,9 @@
   async function saveText() {
     try { await DB.set(`d:${cur.meta.id}:text`, cur.text); touch(); setSaved("Saved"); } catch (e) { console.warn("text save failed", e); }
   }
-  function setSaved(t) { $("#saved").textContent = t; }
+  function setSaved(t) {
+    $("#saved").textContent = t === "Saved" ? `✓ Saved ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : t;
+  }
 
   /* ---------------- ink ---------------- */
   const widthFor = pr => PEN_W * (0.45 + 0.9 * (pr || 0.5));
@@ -820,25 +848,31 @@
     onModalClose = () => setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
 
-  /* ---------------- Forms: every saved property ---------------- */
+  /* ---------------- Save & exit, and the list of consultations ---------------- */
   const fmtDate = t => new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-  function renderHome() {}
-  function openForms() {
-    const body = openModal("Your consultations");
-    const sorted = docs.slice().sort((a, b) => b.updated - a.updated);
-    body.append(el("p", "tip", "Everything saves as you go. Tap a property to open it and keep editing. No PDF needed."));
-    const list = el("div", "forms"); body.append(list);
-    for (const d of sorted) {
-      const isCur = cur && cur.meta.id === d.id;
-      const row = el("div", "frow" + (isCur ? " cur" : ""));
-      const open = el("button", "fopen", `<b>${esc(d.name || "Untitled")}</b><small>${isCur ? "Open now · " : ""}updated ${fmtDate(d.updated)}</small>`);
-      open.onclick = () => { closeModal(); if (!isCur) switchTo(d); };
-      const del = el("button", "fdel", "Delete"); del.onclick = () => confirmDelete(d);
-      row.append(open, del); list.append(row);
-    }
-    const nb = el("button", "big gold", "＋ New consultation"); nb.onclick = newSheet; body.append(nb);
-    body.append(el("p", "ver", "Version " + APP_VERSION));
+  async function saveAndExit() {
+    rememberSpot(true); await flushInk(); await saveDocs();
+    await leaveDoc();
+    try { localStorage.removeItem("last-doc"); } catch (e) {}
+    showHome(); toast("Saved. Tap a consultation to open it again.");
   }
+  function showHome() { document.body.className = "at-home"; renderHome(); window.scrollTo({ top: 0 }); }
+  function renderHome() {
+    const list = $("#list"); if (!list) return; list.innerHTML = "";
+    const sorted = docs.slice().sort((a, b) => b.updated - a.updated);
+    if (!sorted.length) { list.innerHTML = `<div class="empty-list">No consultations yet. Tap <b>New Marketing Consultation</b> above.</div>`; }
+    for (const d of sorted) {
+      const row = el("div", "frow");
+      const where = d.spot && d.spot.n ? `Stopped on page ${d.spot.n} · ` : "";
+      const open = el("button", "fopen", `<b>${esc(d.name || "Untitled")}</b><small>${where}saved ${fmtDate(d.updated)}</small>`);
+      open.onclick = () => openDoc(d);
+      const go = el("button", "fgo", "Open"); go.onclick = () => openDoc(d);
+      const del = el("button", "fdel", "Delete"); del.onclick = () => confirmDelete(d);
+      row.append(open, go, del); list.append(row);
+    }
+    const ver = $("#ver"); if (ver) ver.textContent = "Version " + APP_VERSION;
+  }
+  const openForms = showHome;
 
   /* Lead -> Details: copy shared answers, typed text and the actual Pencil strokes, plus rooms */
   // Consultation -> Details: every field the two forms share (same id) flows through, as text and as
@@ -953,14 +987,14 @@
     const body = openModal(`Delete "${d.name}"?`);
     body.innerHTML = `<p>This removes this consultation and its photos from this iPad. It can't be undone. Save the PDF first if you need it.</p>`;
     const b = el("button", "big danger", "Delete"); body.append(b);
-    const back = el("button", "big light", "Keep it"); back.onclick = openForms; body.append(back);
+    const back = el("button", "big light", "Keep it"); back.onclick = closeModal; body.append(back);
     b.onclick = async () => {
       closeModal();
       const wasCur = cur && cur.meta.id === d.id;
       if (wasCur) await leaveDoc();
       try { await DB.delMany((await DB.keys()).filter(k => String(k).startsWith(`d:${d.id}:`))); } catch (e) {}
       docs = docs.filter(x => x.id !== d.id); await saveDocs();
-      if (wasCur) { const next = docs.slice().sort((a, x) => x.updated - a.updated)[0]; if (next) await openDoc(next); else await createDoc("sheet", ""); }
+      if (wasCur) showHome(); else renderHome();
       toast("Deleted.");
     };
   }
@@ -993,6 +1027,12 @@
   /* ---------------- updates ---------------- */
   // What's new, shown once the first time each version opens. Newest first; keep it short and in Sue's words.
   const WHATS_NEW = [
+    ["3.4 · Dec 8, 2026", [
+      "Save & exit (top bar, on every page): saves everything and takes you to your list of consultations.",
+      "Tap a consultation to open it. It goes straight back to where you stopped.",
+      "Switching to another app and back also returns you to the same spot.",
+      "The top bar shows ✓ Saved and the time, so you always know it's saved.",
+    ]],
     ["3.3 · Dec 8, 2026", [
       "Date (top of page 1): a new consultation starts with today's date. Tap it to change: pick the month and the day; the year is filled in.",
     ]],
@@ -1053,7 +1093,8 @@
     $("#tEraser").onclick = () => setTool("eraser");
     $("#tUndo").onclick = undo;
     $("#bSave").onclick = openSaveDialog;
-    $("#bForms").onclick = openForms;
+    $("#bExit").onclick = saveAndExit;
+    $("#homeNew").onclick = newSheet;
     $("#bNew").onclick = newSheet;
     document.querySelectorAll("[data-close]").forEach(b => b.onclick = () => { closeModal(); $("#viewer").hidden = true; });
     $("#sheet").addEventListener("click", e => { if (e.target.id === "sheet") closeModal(); });
@@ -1069,15 +1110,17 @@
     $("#camInput").addEventListener("change", onPicked);
     $("#libInput").addEventListener("change", onPicked);
     document.addEventListener("keydown", e => { if ((e.metaKey || e.ctrlKey) && e.key === "z" && cur) { e.preventDefault(); undo(); } });
-    document.addEventListener("visibilitychange", () => { if (document.hidden) flushInk(); });
+    document.addEventListener("visibilitychange", () => { if (document.hidden) { rememberSpot(true); flushInk(); } });
+    window.addEventListener("scroll", () => { if (cur) rememberSpot(false); }, { passive: true });
+    window.addEventListener("pagehide", () => { rememberSpot(true); flushInk(); });
 
     try { docs = (await DB.get("docs")) || []; } catch (e) { console.warn("storage unavailable", e); docs = docs || []; }
     try { await adoptEarlierSheet(); } catch (e) { console.warn("earlier sheet not moved", e); }
     try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
-    // open the sheet she was last on (as before the update, the app opens straight to her sheet)
+    // didn't Save & exit last time: straight back to that consultation and spot; otherwise the list
     let last = null; try { last = localStorage.getItem("last-doc"); } catch (e) {}
-    const start = docs.find(d => d.id === last) || docs.slice().sort((a, b) => b.updated - a.updated)[0];
-    if (start) await openDoc(start); else await createDoc("sheet", "");
+    const start = docs.find(d => d.id === last);
+    if (start) await openDoc(start); else showHome();
     showWhatsNew();
     if ("serviceWorker" in navigator && location.protocol === "https:") {
       // A home-screen app resumes instead of reloading, so check for an update each time it comes back to the front.
@@ -1090,6 +1133,6 @@
     }
   }
 
-  window.__app = { get cur() { return cur; }, get docs() { return docs; }, buildPdf, DB, showUpdateBar, openForms };   // test hooks (used by the browser tests)
+  window.__app = { get cur() { return cur; }, get docs() { return docs; }, buildPdf, DB, showUpdateBar, openForms, saveAndExit };   // test hooks (used by the browser tests)
   init();
 })();
