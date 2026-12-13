@@ -3,7 +3,7 @@
    box types or dictates, ticks a box, or opens a pick list. Several photos per room. Every property is kept
    (Forms). Works offline. Exports PDF. Engine shared with STG Field Notes. */
 (() => {
-  const APP_VERSION = "3.6 · Dec 12, 2026";
+  const APP_VERSION = "3.7 · Dec 13, 2026";
   "use strict";
 
   const SHEET_W = 816, SHEET_H = 1056;
@@ -129,11 +129,18 @@
       cur.strokes = inkToMap(await DB.get(`d:${id}:ink`));
       const tx = await DB.get(`d:${id}:text`); if (tx && typeof tx === "object") cur.text = tx;
       const keys = (await DB.keys()).filter(k => String(k).startsWith(`d:${id}:p:`));
-      for (const k of keys) { const list = asList(await DB.get(k)); if (list.length) cur.photos[String(k).slice(`d:${id}:p:`.length)] = list; }
+      for (const k of keys) {
+        const slot = String(k).slice(`d:${id}:p:`.length), list = asList(await DB.get(k)); if (!list.length) continue;
+        cur.photos[slot] = list;
+        const times = (await DB.get(`d:${id}:pt:${slot}`)) || []; list.forEach((b, i) => { if (times[i]) TAKEN.set(b, times[i]); });
+      }
       if (layout.rooms) cur.rooms = Math.max(0, +(await DB.get(`d:${id}:rooms`)) || 0);
     } catch (e) { console.warn("load failed", e); }
     if (layout.rooms) await migrateOldLeadPhotos();
-    if (layout.layoutVersion && (meta.lv || 0) < layout.layoutVersion) { try { moveInkToV4(); await DB.set(`d:${id}:ink`, cur.strokes); } catch (e) { console.warn("ink move failed", e); } meta.lv = layout.layoutVersion; saveDocs(); }
+    if (layout.layoutVersion && (meta.lv || 0) < layout.layoutVersion) {
+      try { if ((meta.lv || 0) < 4) moveInkToV4(); else moveInkV4toV5(); await DB.set(`d:${id}:ink`, cur.strokes); } catch (e) { console.warn("ink move failed", e); }
+      meta.lv = layout.layoutVersion; saveDocs();
+    }
     buildPages();
     setTitle(); setSaved("");
     document.body.className = "editing";
@@ -192,6 +199,30 @@
         let i = 1; for (; i <= n; i++) { const o = old.pos[i]; if (key === o.key && cy >= o.y && cy < o.y + 97) { const g = nf.pos[i]; put(g.pageKey, st, g.y - o.y); break; } }
         if (i > n) { if (key === old.notes.key && cy >= old.notes.y && cy < old.notes.y + 237) put(notes.pageKey, st, notes.y - old.notes.y); else put(key, st, 0); }
       }
+    }
+    cur.strokes = out;
+  }
+  // 3.7 moved the deficiency box out of Systems & Updates into its own section before Additional notes.
+  function moveInkV4toV5() {
+    const L = cur.layout, n = cur.rooms, M = L.moves5;
+    const oldAt = (() => {                                   // where the blocks were in 3.6 (systems 728 tall, then notes)
+      let key = L.rooms.flow.startKey, y = L.rooms.flow.startY, k = 0;
+      const np = kind => { k++; key = "r" + k; y = kind === "rooms" ? L.rooms.flow.contTop : L.rooms.flow.blankTop; };
+      for (let i = 1; i <= n; i++) { if (y + L.rooms.h > L.rooms.flow.limit) np("rooms"); y += L.rooms.h; }
+      return M.oldBlocks.map(h => { if (y + h > L.rooms.flow.limit) np("blank"); const at = { key, y, h }; y += h; return at; });
+    })();
+    const nb = flow(L, n).blocks, by = id => nb.find(b => b.id === id);
+    const [oSys, oNotes] = oldAt, out = {};
+    const put = (key, st, dy) => (out[key] = out[key] || []).push(dy ? { pts: st.pts.map(([x, y, p]) => [x, y + dy, p]) } : st);
+    for (const [key, list] of Object.entries(cur.strokes)) for (const st of list) {
+      if (!st.pts || !st.pts.length) continue;
+      const cy = strokeCentre(st)[1];
+      if (key === oSys.key && cy >= oSys.y && cy < oSys.y + oSys.h) {
+        const rel = cy - oSys.y;
+        if (rel >= M.sysCut) put(by("deficiencies").pageKey, st, by("deficiencies").y + M.defDyRel - oSys.y);
+        else put(by("systems").pageKey, st, by("systems").y - oSys.y);
+      } else if (key === oNotes.key && cy >= oNotes.y && cy < oNotes.y + oNotes.h) put(by("notes").pageKey, st, by("notes").y - oNotes.y);
+      else put(key, st, 0);
     }
     cur.strokes = out;
   }
@@ -293,9 +324,40 @@
     try { await DB.set(`d:${cur.meta.id}:ink`, cur.strokes); touch(); setSaved("Saved"); }
     catch (e) { setSaved(""); console.warn("save failed", e); }
   }
+  // when each photo was taken, kept beside the photos and matched to the photo itself (so reorder/undo keep it)
+  const TAKEN = new WeakMap();
+  const takenOf = b => (TAKEN.has(b) ? TAKEN.get(b) : null);
+  const fmtTaken = t => t ? new Date(t).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }) : "";
   async function savePhotos(id) {
     const k = `d:${cur.meta.id}:p:${id}`, list = cur.photos[id] || [];
-    try { list.length ? await DB.set(k, list) : await DB.del(k); touch(); setSaved("Saved"); } catch (e) { console.warn("photo save failed", e); }
+    try {
+      if (list.length) { await DB.set(k, list); await DB.set(`d:${cur.meta.id}:pt:${id}`, list.map(takenOf)); }
+      else { await DB.del(k); await DB.del(`d:${cur.meta.id}:pt:${id}`); }
+      touch(); setSaved("Saved");
+    } catch (e) { console.warn("photo save failed", e); }
+  }
+  // the camera's own date/time (EXIF DateTimeOriginal) from a JPEG, if it has one
+  async function exifTaken(file) {
+    try {
+      const v = new DataView(await file.slice(0, 256 * 1024).arrayBuffer());
+      if (v.getUint16(0) !== 0xFFD8) return null;
+      let o = 2;
+      while (o + 4 < v.byteLength) {
+        const m = v.getUint16(o), len = v.getUint16(o + 2);
+        if (m === 0xFFE1 && v.getUint32(o + 4) === 0x45786966) {
+          const t = o + 10, le = v.getUint16(t) === 0x4949, u16 = p => v.getUint16(p, le), u32 = p => v.getUint32(p, le);
+          const tag = (ifd, want) => { const n = u16(ifd); for (let i = 0; i < n; i++) { const e = ifd + 2 + i * 12; if (u16(e) === want) return e; } return 0; };
+          const ifd0 = t + u32(t + 4), ex = tag(ifd0, 0x8769); if (!ex) return null;
+          const exif = t + u32(ex + 8), dt = tag(exif, 0x9003) || tag(exif, 0x9004); if (!dt) return null;
+          const at = t + u32(dt + 8); let str = ""; for (let i = 0; i < 19; i++) str += String.fromCharCode(v.getUint8(at + i));
+          const m2 = /^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(str);
+          return m2 ? new Date(+m2[1], +m2[2] - 1, +m2[3], +m2[4], +m2[5], +m2[6]).getTime() : null;
+        }
+        if ((m & 0xFF00) !== 0xFF00) break;
+        o += 2 + len;
+      }
+    } catch (e) {}
+    return null;
   }
   async function saveText() {
     try { await DB.set(`d:${cur.meta.id}:text`, cur.text); touch(); setSaved("Saved"); } catch (e) { console.warn("text save failed", e); }
@@ -735,10 +797,11 @@
     list.forEach((blob, i) => {
       const cell = el("div", "gcell");
       const im = el("button", "gimg", `<img alt="" src="${urls[i]}">`);
-      im.onclick = () => { const v = $("#viewer"); v.querySelector("img").src = urls[i]; v.hidden = false; };
+      im.onclick = () => { const v = $("#viewer"); v.querySelector("img").src = urls[i]; v.querySelector(".vtime").textContent = takenOf(blob) ? `Taken ${fmtTaken(takenOf(blob))}` : ""; v.hidden = false; };
+      const when = el("small", "gtime", takenOf(blob) ? `Taken ${fmtTaken(takenOf(blob))}` : "Date not recorded");
       const rm = el("button", "gdel", "Remove");
       rm.onclick = () => { const next = list.filter((_, j) => j !== i); setPhotos(id, next); if (next.length) openGallery(id); else closeModal(); toast("Photo removed. Tap Undo to bring it back."); };
-      cell.append(im);
+      cell.append(im, when);
       if (i > 0) { const up = el("button", "gdel", "Make main"); up.onclick = () => { const next = [list[i], ...list.filter((_, j) => j !== i)]; setPhotos(id, next); openGallery(id); }; cell.append(up); }
       cell.append(rm); grid.append(cell);
     });
@@ -751,7 +814,7 @@
       if (!navigator.clipboard || !navigator.clipboard.read) throw new Error("no clipboard");
       for (const it of await navigator.clipboard.read()) {
         const type = it.types.find(t => t.startsWith("image/"));
-        if (type) { addPhoto(id, await shrink(await it.getType(type))); toast("Photo added."); return; }
+        if (type) { const b = await shrink(await it.getType(type)); TAKEN.set(b, Date.now()); addPhoto(id, b); toast("Photo added."); return; }
       }
       toast("No photo to paste. On the iPhone: open the photo, tap Share, then Copy. Then try again.");
     } catch (e) {
@@ -850,7 +913,7 @@
       }
       const it = items[m], top = 78 + k * 328;
       pdf.setTextColor(27, 42, 73); pdf.setFont("helvetica", "bold"); pdf.setFontSize(12);
-      pdf.text(slotLabel(it.s) + (it.n > 1 ? `  (${it.i + 1} of ${it.n})` : ""), 36, top + 10);
+      pdf.text(slotLabel(it.s) + (it.n > 1 ? `  (${it.i + 1} of ${it.n})` : "") + (takenOf(it.b) ? `   ·   Taken ${fmtTaken(takenOf(it.b))}` : ""), 36, top + 10);
       const img = await loadImg(it.url);
       const maxW = PW - 72, maxH = 296, r = Math.min(maxW / img.naturalWidth, maxH / img.naturalHeight);
       const w = img.naturalWidth * r, h = img.naturalHeight * r;
@@ -1000,7 +1063,7 @@
 
   async function createDoc(type, name, leadId) {
     const now = Date.now();
-    const meta = { id: newId(), type, name: name || "Untitled", leadId: leadId || null, created: now, updated: now, lv: 4 };
+    const meta = { id: newId(), type, name: name || "Untitled", leadId: leadId || null, created: now, updated: now, lv: 5 };
     let copied = 0;
     if (type === "details" && leadId) { try { copied = await prefillFromLead(meta.id, leadId); } catch (e) { console.warn("prefill failed", e); } }
     else {                                                    // a new consultation starts with today's date (she can change it)
@@ -1091,6 +1154,11 @@
   /* ---------------- updates ---------------- */
   // What's new, shown once the first time each version opens. Newest first; keep it short and in Sue's words.
   const WHATS_NEW = [
+    ["3.7 · Dec 13, 2026", [
+      "Systems & Updates is marked Optional at this visit: fill it in if it comes up; full details are confirmed at listing.",
+      "New section after Systems: Deficiencies noticed today, with its own photo box. Note anything you see (damage, wear, what the seller mentions).",
+      "Every photo now keeps the date and time it was taken. You'll see it under each photo (View or remove photos) and in the PDF.",
+    ]],
     ["3.6 · Dec 12, 2026", [
       "Date: a real calendar now (Sun to Sat). Use the arrows to change month; tap the day.",
       "Page 2: Year purchased removed. Services & Warranties moved up to page 2; page 3 is Inclusions & Exclusions.",
@@ -1177,7 +1245,11 @@
       const files = [...(e.target.files || [])]; const id = pendingSlot; pendingSlot = null;
       if (!files.length || !id || !cur) return;
       try {
-        const blobs = []; for (const f of files) blobs.push(await shrink(f));
+        const blobs = [];
+        for (const f of files) {
+          const when = (await exifTaken(f)) || (pendingSource === "camera" ? Date.now() : (f.lastModified || Date.now()));
+          const b = await shrink(f); TAKEN.set(b, when); blobs.push(b);
+        }
         setPhotos(id, [...(cur.photos[id] || []), ...blobs]);
         offerAnother(id);
       } catch (err) { toast("Couldn't use that photo. Try again."); }
