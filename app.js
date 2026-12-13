@@ -3,7 +3,7 @@
    box types or dictates, ticks a box, or opens a pick list. Several photos per room. Every property is kept
    (Forms). Works offline. Exports PDF. Engine shared with STG Field Notes. */
 (() => {
-  const APP_VERSION = "3.5 · Dec 8, 2026";
+  const APP_VERSION = "3.6 · Dec 12, 2026";
   "use strict";
 
   const SHEET_W = 816, SHEET_H = 1056;
@@ -85,19 +85,21 @@
     const pos = [], pages = [];
     const newPage = kind => { k++; key = "r" + k; y = kind === "rooms" ? F.contTop : F.blankTop; pages.push({ key, bg: kind === "rooms" ? R.bg : R.blankBg }); };
     for (let n = 1; n <= rooms; n++) { if (y + R.h > F.limit) newPage("rooms"); pos[n] = { pageKey: key, y }; y += R.h; }
-    if (y + R.notesCard.h > F.limit) newPage("blank");
-    return { pos, notes: { pageKey: key, y }, pages };
+    const blocks = (R.blocks || []).map(b => { if (y + b.h > F.limit) newPage("blank"); const at = { id: b.id, pageKey: key, y }; y += b.h; return at; });
+    return { pos, blocks, pages };
   }
   function roomGeom(L, n) {                 // n is 1-based
     const R = L.rooms, at0 = flow(L, Math.max(n, cur ? cur.rooms : n)).pos[n];
     const cx = R.x, cy = at0.y, at = r => ({ x: cx + r.x, y: cy + r.y, w: r.w, h: r.h });
     return { pageKey: at0.pageKey, card: { x: cx, y: cy, w: R.w, h: R.h }, name: at(R.name), notes: at(R.notes), photo: at(R.photo), size: R.size ? at(R.size) : null };
   }
-  function notesGeom(L, rooms) {
-    const N = L.rooms.notesCard, at0 = flow(L, rooms).notes, x = L.rooms.x;
-    return { pageKey: at0.pageKey, card: { x, y: at0.y, w: L.rooms.w, h: N.h },
-      field: { id: "additional-notes", kind: "text", lines: 5, label: "Additional notes (anything that doesn't fit above)", pageKey: at0.pageKey, x: x + N.notes.x, y: at0.y + N.notes.y, w: N.notes.w, h: N.notes.h },
-      slot: { id: "extra-photos", room: "Additional photos", label: "Additional photos", pageKey: at0.pageKey, x: x + N.photo.x, y: at0.y + N.photo.y, w: N.photo.w, h: N.photo.h } };
+  // the blocks after the rooms, placed: card + their fields and photo boxes on whichever page they landed
+  function blocksGeom(L, rooms) {
+    const x = L.rooms.x, at = flow(L, rooms).blocks;
+    return (L.rooms.blocks || []).map((b, i) => {
+      const { pageKey, y } = at[i], put = r => ({ ...r, pageKey, x: x + r.x, y: y + r.y });
+      return { id: b.id, src: b.src, pageKey, card: { x, y, w: L.rooms.w, h: b.h }, fields: (b.fields || []).map(put), slots: (b.slots || []).map(put) };
+    });
   }
   const roomName = n => (cur && cur.text[`room-${n}-name`]) || "";
   function roomFields(n) {
@@ -110,8 +112,8 @@
   }
   const roomSlot = n => { const g = roomGeom(cur.layout, n); return { id: `room-${n}`, room: n, pageKey: g.pageKey, label: roomName(n) || `Room ${n}`, ...g.photo }; };
   const range = n => Array.from({ length: n }, (_, i) => i + 1);
-  const allFields = () => [...(cur.layout.fields || []), ...(cur.layout.rooms ? [...range(cur.rooms).flatMap(roomFields), notesGeom(cur.layout, cur.rooms).field] : [])];
-  const allSlots = () => [...(cur.layout.slots || []), ...(cur.layout.rooms ? [...range(cur.rooms).map(roomSlot), notesGeom(cur.layout, cur.rooms).slot] : [])];
+  const allFields = () => [...(cur.layout.fields || []), ...(cur.layout.rooms ? [...range(cur.rooms).flatMap(roomFields), ...blocksGeom(cur.layout, cur.rooms).flatMap(b => b.fields)] : [])];
+  const allSlots = () => [...(cur.layout.slots || []), ...(cur.layout.rooms ? [...range(cur.rooms).map(roomSlot), ...blocksGeom(cur.layout, cur.rooms).flatMap(b => b.slots)] : [])];
   const fieldsOn = key => allFields().filter(f => f.pageKey === key);
   const slotsOn = key => allSlots().filter(s => s.pageKey === key);
   const slotById = id => allSlots().find(s => s.id === id);
@@ -131,6 +133,7 @@
       if (layout.rooms) cur.rooms = Math.max(0, +(await DB.get(`d:${id}:rooms`)) || 0);
     } catch (e) { console.warn("load failed", e); }
     if (layout.rooms) await migrateOldLeadPhotos();
+    if (layout.layoutVersion && (meta.lv || 0) < layout.layoutVersion) { try { moveInkToV4(); await DB.set(`d:${id}:ink`, cur.strokes); } catch (e) { console.warn("ink move failed", e); } meta.lv = layout.layoutVersion; saveDocs(); }
     buildPages();
     setTitle(); setSaved("");
     document.body.className = "editing";
@@ -164,6 +167,34 @@
     if (now) go(); else spotTimer = setTimeout(go, 500);
   }
 
+  // Version 3.6 moved Systems & Updates after the rooms, Services & Warranties up to page 2, Inclusions to the
+  // top of page 3, and added Main floor powder on page 5. Writing made before then moves with its boxes.
+  function moveInkToV4() {
+    const n = cur.rooms, M = cur.layout.moves;
+    const old = (() => {                                     // where things were in 3.5
+      let key = "f4", y = 759, k = 0; const pos = [];
+      const np = kind => { k++; key = "r" + k; y = kind === "rooms" ? 80 : 33; };
+      for (let i = 1; i <= n; i++) { if (y + 97 > 1000) np("rooms"); pos[i] = { key, y }; y += 97; }
+      if (y + 237 > 1000) np("blank");
+      return { pos, notes: { key, y } };
+    })();
+    const nf = flow(cur.layout, n), sys = nf.blocks.find(b => b.id === "systems"), notes = nf.blocks.find(b => b.id === "notes");
+    const out = {}, put = (key, st, dy) => (out[key] = out[key] || []).push(dy ? { pts: st.pts.map(([x, y, p]) => [x, y + dy, p]) } : st);
+    for (const [key, list] of Object.entries(cur.strokes)) for (const st of list) {
+      if (!st.pts || !st.pts.length) continue;
+      const cy = strokeCentre(st)[1];
+      if (key === "f1" && cy >= 600) put(sys.pageKey, st, sys.y + M.p2ToSystems);
+      else if (key === "f2" && cy < 270) put(sys.pageKey, st, sys.y + M.p3ToSystems);
+      else if (key === "f2" && cy < 557) put("f1", st, M.servicesDy);
+      else if (key === "f2") put("f2", st, M.inclusionsDy);
+      else if (key === "f4" && cy >= M.p5ShiftFrom && cy < 759) put("f4", st, M.p5ShiftDy);
+      else {
+        let i = 1; for (; i <= n; i++) { const o = old.pos[i]; if (key === o.key && cy >= o.y && cy < o.y + 97) { const g = nf.pos[i]; put(g.pageKey, st, g.y - o.y); break; } }
+        if (i > n) { if (key === old.notes.key && cy >= old.notes.y && cy < old.notes.y + 237) put(notes.pageKey, st, notes.y - old.notes.y); else put(key, st, 0); }
+      }
+    }
+    cur.strokes = out;
+  }
   // Earlier Listing Leads had 6 numbered photo boxes; turn each into a room card.
   async function migrateOldLeadPhotos() {
     const old = Object.keys(cur.photos).filter(k => /^photo-\d+$/.test(k)).sort((a, b) => a.slice(6) - b.slice(6));
@@ -202,7 +233,7 @@
         Object.assign(bar.style, { left: pct(g.card.x, SHEET_W), top: pct(g.card.y, SHEET_H), width: pct(L.rooms.nameBarW || g.card.w, SHEET_W), height: pct(barH, SHEET_H) });
         bar.onclick = () => openRoomPicker(n); p.el.append(bar);
       });
-      card(L.rooms.notesCard.src, notesGeom(L, cur.rooms));
+      blocksGeom(L, cur.rooms).forEach(b => card(b.src, b));
       // "Add a room" sits right after the last room (or after page 5)
       const last = pageByKey(cur.rooms ? roomGeom(L, cur.rooms).pageKey : L.rooms.flow.startKey);
       const add = el("button", "addroom", "<b>＋</b> Add a room <small>(goes after the last room, before the notes)</small>");
@@ -217,7 +248,8 @@
     }
     cur.pages.forEach(p => { ro.observe(p.el); sizeCanvas(p, true); });
   }
-  const roomCardSrc = n => (n % 2 ? cur.layout.rooms.cardAlt : cur.layout.rooms.card);   // alternate like her rows (Additional is beige)
+  // alternate beige / white like her printed rows (which colour comes first depends on the last printed row)
+  const roomCardSrc = n => ((n % 2 === 1) === (cur.layout.rooms.firstCard !== "white") ? cur.layout.rooms.card : cur.layout.rooms.cardAlt);
   function makePage(key, bgSrc, kind) {
     const pe = el("section", "page"); pe.dataset.key = key;
     const bg = el("img", "bg"); bg.src = bgSrc; bg.alt = ""; bg.draggable = false;
@@ -415,48 +447,57 @@
   function fmtDay(v) { const m = isoDay(v); return m ? `${MONTHS[+m[2] - 1]} ${+m[3]}, ${m[1]}` : v; }
   const daysIn = (y, m) => new Date(y, m, 0).getDate();          // m is 1-12
   const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+  // A real calendar: Sun - Sat, days under the right weekday, arrows to change month (the year follows).
   function openDatePicker(f) {
     const now = new Date(), m0 = isoDay(cur.text[f.id]);
-    let y = m0 ? +m0[1] : now.getFullYear(), mo = m0 ? +m0[2] : now.getMonth() + 1, dd = m0 ? +m0[3] : now.getDate();   // empty: start on today
+    let y = m0 ? +m0[1] : now.getFullYear(), mo = m0 ? +m0[2] : now.getMonth() + 1, dd = m0 ? +m0[3] : now.getDate();
+    let vy = y, vm = mo;                                       // the month on screen
     const body = openModal(f.label.replace(/\s*\(.*\)$/, ""));
     if (cur.text[f.id] && !m0) body.append(el("p", "tip", `Written before: ${esc(cur.text[f.id])}`));
-    body.append(el("div", "lbl2", "Month"));
-    const mg = el("div", "roomgrid monthgrid"); body.append(mg);
-    body.append(el("div", "lbl2", "Day"));
-    const dg = el("div", "daygrid"); body.append(dg);
-    body.append(el("div", "lbl2", "Year"));
-    const yr = el("div", "yearrow"); body.append(yr);
+    const head = el("div", "calhead"); body.append(head);
+    const grid = el("div", "calgrid"); body.append(grid);
     const out = el("p", "datepreview"); body.append(out);
     const save = el("button", "big gold", "Save date"); body.append(save);
     const row = el("div", "daterow"); body.append(row);
     const today = el("button", "big light", "Today"); row.append(today);
     if (cur.text[f.id]) { const clr = el("button", "big light", "Clear"); row.append(clr); clr.onclick = () => { closeModal(); setText(f, ""); }; }
-    const iso = () => `${y}-${String(mo).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
+    const iso = (Y, M, D) => `${Y}-${String(M).padStart(2, "0")}-${String(D).padStart(2, "0")}`;
+    const FULL = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
     const paint = () => {
-      mg.innerHTML = ""; MONTHS.forEach((name, i) => { const b = el("button", "rchoice" + (mo === i + 1 ? " sel" : ""), name); b.onclick = () => { mo = i + 1; paint(); }; mg.append(b); });
-      const n = mo ? daysIn(y, mo) : 31; if (dd > n) dd = n;
-      dg.innerHTML = ""; for (let d = 1; d <= n; d++) { const b = el("button", "dchoice" + (dd === d ? " sel" : ""), String(d)); b.onclick = () => { dd = d; paint(); }; dg.append(b); }
-      yr.innerHTML = "";
-      const minus = el("button", "rchoice", "−"), plus = el("button", "rchoice", "+"), lab = el("b", "", String(y));
-      minus.onclick = () => { y--; paint(); }; plus.onclick = () => { y++; paint(); }; yr.append(minus, lab, plus);
-      save.disabled = !(mo && dd); out.textContent = mo && dd ? fmtDay(iso()) : "Pick a month and a day";
+      head.innerHTML = "";
+      const prev = el("button", "calnav", "‹"), next = el("button", "calnav", "›"), t = el("b", "", `${FULL[vm - 1]} ${vy}`);
+      prev.setAttribute("aria-label", "Previous month"); next.setAttribute("aria-label", "Next month");
+      prev.onclick = () => { vm--; if (vm < 1) { vm = 12; vy--; } paint(); };
+      next.onclick = () => { vm++; if (vm > 12) { vm = 1; vy++; } paint(); };
+      head.append(prev, t, next);
+      grid.innerHTML = "";
+      ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].forEach(w => grid.append(el("span", "calwd", w)));
+      const first = new Date(vy, vm - 1, 1).getDay(), n = daysIn(vy, vm), tIso = todayIso();
+      for (let i = 0; i < first; i++) grid.append(el("span", "calblank", ""));
+      for (let d = 1; d <= n; d++) {
+        const k = iso(vy, vm, d), b = el("button", "calday" + (k === iso(y, mo, dd) ? " sel" : "") + (k === tIso ? " today" : ""), String(d));
+        b.onclick = () => { y = vy; mo = vm; dd = d; paint(); }; grid.append(b);
+      }
+      out.textContent = fmtLongDay(iso(y, mo, dd));
     };
-    save.onclick = () => { if (!(mo && dd)) return; closeModal(); setText(f, iso()); };
+    save.onclick = () => { closeModal(); setText(f, iso(y, mo, dd)); };
     today.onclick = () => { closeModal(); setText(f, todayIso()); };
     paint();
   }
 
   /* ---------------- rooms ---------------- */
   // When rooms are added or removed the notes & photos section moves; Pencil writing inside it moves too.
-  function moveNotesInk(from, to) {
-    const a = notesGeom(cur.layout, from), b = notesGeom(cur.layout, to);
-    if (a.pageKey === b.pageKey && a.card.y === b.card.y) return;
-    const src = cur.strokes[a.pageKey] || [], keep = [], moving = [];
-    src.forEach(st => (st.pts && st.pts.length && inRect(strokeCentre(st), a.card, 2) ? moving : keep).push(st));
-    if (!moving.length) return;
-    cur.strokes[a.pageKey] = keep;
-    const dy = b.card.y - a.card.y;
-    (cur.strokes[b.pageKey] = cur.strokes[b.pageKey] || []).push(...moving.map(st => ({ pts: st.pts.map(([x, y, pr]) => [x, y + dy, pr]) })));
+  function moveNotesInk(from, to) {                // every block after the rooms moves; writing in it moves too
+    const A = blocksGeom(cur.layout, from), B = blocksGeom(cur.layout, to), moved = {};
+    A.forEach((a, i) => {
+      const b = B[i]; if (a.pageKey === b.pageKey && a.card.y === b.card.y) return;
+      const src = cur.strokes[a.pageKey] || [], keep = [];
+      src.forEach(st => { if (st.pts && st.pts.length && !moved[st.__m] && inRect(strokeCentre(st), a.card, 2)) {
+        const dy = b.card.y - a.card.y; (moved[b.pageKey] = moved[b.pageKey] || []).push({ pts: st.pts.map(([x, y, pr]) => [x, y + dy, pr]) });
+      } else keep.push(st); });
+      cur.strokes[a.pageKey] = keep;
+    });
+    for (const [k, list] of Object.entries(moved)) (cur.strokes[k] = cur.strokes[k] || []).push(...list);
     cur.undo = cur.undo.filter(u => u.type !== "ink" && u.type !== "erase");
   }
   async function addRoom() {
@@ -761,7 +802,7 @@
     if (cur.layout.rooms) {
       const draw = async (src, g) => { if (g.pageKey === p.key) ctx.drawImage(await loadImg(src), g.card.x * scale, g.card.y * scale, g.card.w * scale, g.card.h * scale); };
       for (const n of range(cur.rooms)) await draw(roomCardSrc(n), roomGeom(cur.layout, n));
-      await draw(cur.layout.rooms.notesCard.src, notesGeom(cur.layout, cur.rooms));
+      for (const b of blocksGeom(cur.layout, cur.rooms)) await draw(b.src, b);
     }
     for (const s of slotsOn(p.key)) {
       const list = cur.photos[s.id] || []; if (!list.length) continue;
@@ -959,7 +1000,7 @@
 
   async function createDoc(type, name, leadId) {
     const now = Date.now();
-    const meta = { id: newId(), type, name: name || "Untitled", leadId: leadId || null, created: now, updated: now };
+    const meta = { id: newId(), type, name: name || "Untitled", leadId: leadId || null, created: now, updated: now, lv: 4 };
     let copied = 0;
     if (type === "details" && leadId) { try { copied = await prefillFromLead(meta.id, leadId); } catch (e) { console.warn("prefill failed", e); } }
     else {                                                    // a new consultation starts with today's date (she can change it)
@@ -1050,6 +1091,13 @@
   /* ---------------- updates ---------------- */
   // What's new, shown once the first time each version opens. Newest first; keep it short and in Sue's words.
   const WHATS_NEW = [
+    ["3.6 · Dec 12, 2026", [
+      "Date: a real calendar now (Sun to Sat). Use the arrows to change month; tap the day.",
+      "Page 2: Year purchased removed. Services & Warranties moved up to page 2; page 3 is Inclusions & Exclusions.",
+      "Systems & Updates now comes after the rooms, with a note that these can be confirmed later, plus a new Known deficiencies box.",
+      "Main floor powder is now a printed room on page 5, after Main bath.",
+      "Anything you'd already written in those sections moved with them.",
+    ]],
     ["3.5 · Dec 8, 2026", [
       "Your consultations list shows each appointment's date, time and place, plus when it was last updated.",
       "The list is grouped: Today & upcoming (soonest first), Past (most recent first), and No appointment date yet.",
