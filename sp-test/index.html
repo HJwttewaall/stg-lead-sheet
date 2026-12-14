@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Sign-in Test">
+<meta name="theme-color" content="#1B2A49">
+<title>STG Sign-in Test</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="../icon-180.png">
+<style>
+  :root { --navy: #1B2A49; --gold: #B8903A; --muted: #5A6478; --line: #D5DAE3; --ok: #2E7D4F; --bad: #A12A2A; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.45 -apple-system, "Helvetica Neue", Arial, sans-serif; color: var(--navy); background: #E9ECF1; }
+  header { background: var(--navy); color: #fff; padding: calc(env(safe-area-inset-top) + 14px) 20px 14px; border-bottom: 3px solid var(--gold); font-size: 18px; }
+  header b { color: var(--gold); }
+  main { max-width: 640px; margin: 0 auto; padding: 18px 16px 40px; }
+  .card { background: #fff; border-radius: 16px; padding: 18px; box-shadow: 0 1px 6px rgba(27,42,73,.1); margin-bottom: 14px; }
+  h1 { font-size: 21px; margin: 0 0 6px; }
+  p { margin: 6px 0; color: var(--muted); }
+  button { width: 100%; height: 56px; border: 0; border-radius: 12px; font-size: 17px; font-weight: 700; margin-top: 10px; }
+  .gold { background: var(--gold); color: #fff; } .light { background: #EEF0F4; color: var(--navy); }
+  button:disabled { opacity: .45; }
+  ol { list-style: none; padding: 0; margin: 8px 0 0; }
+  li { padding: 9px 0; border-top: 1px solid var(--line); display: flex; gap: 10px; }
+  li:first-child { border-top: 0; }
+  .mark { width: 24px; flex: 0 0 24px; font-weight: 800; text-align: center; }
+  .ok .mark { color: var(--ok); } .bad .mark { color: var(--bad); } .wait .mark { color: var(--muted); }
+  li small { display: block; color: var(--muted); }
+  #who { font-weight: 700; }
+  pre { white-space: pre-wrap; word-break: break-word; font-size: 12px; background: #F5F6F9; border-radius: 10px; padding: 10px; max-height: 260px; overflow: auto; }
+  a { color: var(--navy); font-weight: 700; }
+</style>
+</head>
+<body>
+<header><b>STG</b> Sign-in Test</header>
+<main>
+  <div class="card">
+    <h1>Can this iPad save to SharePoint?</h1>
+    <p>This is a one-time test for the forms app. It signs in with your STG Microsoft account and saves one small test file to SharePoint. It doesn't touch your consultations.</p>
+    <p id="mode"></p>
+    <p>Signed in: <span id="who">not yet</span></p>
+    <button id="bSignIn" class="gold">Sign in with Microsoft</button>
+    <button id="bRun" class="light" disabled>Run the test again</button>
+  </div>
+  <div class="card">
+    <h1>Test steps</h1>
+    <ol id="steps"></ol>
+    <p id="result"></p>
+  </div>
+  <div class="card">
+    <h1>Details for Harry</h1>
+    <p>If something fails, tap Copy and send it to Harry.</p>
+    <pre id="log"></pre>
+    <button id="bCopy" class="light">Copy</button>
+    <button id="bOut" class="light">Sign out</button>
+  </div>
+</main>
+<script src="config.js"></script>
+<script src="msal-browser.min.js"></script>
+<script>
+(async () => {
+  const C = window.SP_CONFIG, $ = s => document.querySelector(s);
+  const standalone = (navigator.standalone === true) || matchMedia("(display-mode: standalone)").matches;
+  const lines = [];
+  const log = m => { lines.push(`${new Date().toLocaleTimeString()}  ${m}`); $("#log").textContent = lines.join("\n"); try { localStorage.setItem("sp-log", lines.slice(-80).join("\n")); } catch (e) {} };
+  try { const prev = localStorage.getItem("sp-log"); if (prev) { lines.push(...prev.split("\n"), "---"); } } catch (e) {}
+  $("#mode").textContent = standalone ? "Running from the home-screen icon (the real test)." : "Running in Safari. For the real test, add this page to the Home Screen and open it from there.";
+  log(`start: ${standalone ? "home-screen app" : "browser tab"} · ${navigator.userAgent}`);
+
+  const STEPS = [["signin", "Signed in with Microsoft"], ["me", "Your Microsoft account answered"], ["lib", "Found the STG Real estate folder"],
+                 ["folder", `Folder "${C.folder}" is there`], ["upload", "Saved a test file into it"], ["read", "Read the test file back"]];
+  const setStep = (id, state, note) => {
+    let li = document.getElementById("s-" + id);
+    if (!li) { li = document.createElement("li"); li.id = "s-" + id; $("#steps").append(li); }
+    const label = STEPS.find(s => s[0] === id)[1];
+    li.className = state; li.innerHTML = `<span class="mark">${state === "ok" ? "✓" : state === "bad" ? "✕" : "…"}</span><span>${label}${note ? `<small>${note}</small>` : ""}</span>`;
+  };
+  STEPS.forEach(([id]) => setStep(id, "wait"));
+
+  if (!C.clientId) { $("#result").textContent = "Not set up yet: Harry still needs to send the app registration ID."; $("#bSignIn").disabled = true; log("no clientId in config.js"); return; }
+
+  const scopes = ["User.Read", "Files.ReadWrite.All"];
+  const pca = new msal.PublicClientApplication({
+    auth: { clientId: C.clientId, authority: `https://login.microsoftonline.com/${C.tenantId}`, redirectUri: location.origin + location.pathname, navigateToLoginRequestUrl: false },
+    cache: { cacheLocation: "localStorage", storeAuthStateInCookie: true },
+    system: { loggerOptions: { logLevel: msal.LogLevel.Warning, loggerCallback: (l, m) => log("msal: " + m) } },
+  });
+  await pca.initialize();
+  let account = null;
+  try {
+    const r = await pca.handleRedirectPromise();
+    if (r) { account = r.account; log(`came back from Microsoft sign-in: ${account.username}`); }
+  } catch (e) { log("sign-in return failed: " + (e.errorCode || "") + " " + e.message); setStep("signin", "bad", "Coming back from Microsoft failed. " + (e.errorCode || e.message)); }
+  account = account || pca.getAllAccounts()[0] || null;
+  if (account) pca.setActiveAccount(account);
+
+  const token = async () => {
+    try { return (await pca.acquireTokenSilent({ scopes, account })).accessToken; }
+    catch (e) {
+      log("silent token failed: " + (e.errorCode || e.message));
+      if (e instanceof msal.InteractionRequiredAuthError || /interaction|login_required|consent/i.test(e.errorCode || "")) {
+        log("going back to Microsoft for a quick sign-in"); await pca.acquireTokenRedirect({ scopes, account }); return null;
+      }
+      throw e;
+    }
+  };
+  const G = async (method, path, body, type) => {
+    const t = await token(); if (!t) return null;
+    const r = await fetch("https://graph.microsoft.com/v1.0" + path, { method, headers: Object.assign({ Authorization: "Bearer " + t }, type ? { "Content-Type": type } : {}), body });
+    const text = await r.text(); let j = null; try { j = JSON.parse(text); } catch (e) {}
+    log(`${method} ${decodeURIComponent(path).slice(0, 90)} → ${r.status}`);
+    return { status: r.status, ok: r.ok, json: j, text };
+  };
+  const enc = p => p.split("/").map(encodeURIComponent).join("/");
+
+  async function run() {
+    $("#result").textContent = ""; $("#bRun").disabled = true;
+    try {
+      setStep("signin", "ok", account.username);
+      const me = await G("GET", "/me"); if (!me) return;
+      if (!me.ok) throw ["me", `Microsoft said ${me.status}.`];
+      $("#who").textContent = me.json.displayName + " (" + account.username + ")"; setStep("me", "ok", me.json.displayName);
+      const base = `/drives/${C.driveId}/root:/`;
+      const lib = await G("GET", base + enc(C.parent)); if (!lib.ok) throw ["lib", lib.status === 403 || lib.status === 404 ? "This account can't see that folder." : `Error ${lib.status}.`];
+      setStep("lib", "ok");
+      let f = await G("GET", base + enc(`${C.parent}/${C.folder}`));
+      if (f.status === 404) {
+        f = await G("POST", base + enc(C.parent) + ":/children", JSON.stringify({ name: C.folder, folder: {}, "@microsoft.graph.conflictBehavior": "fail" }), "application/json");
+        if (!f.ok) throw ["folder", `Couldn't create it (${f.status}).`];
+        setStep("folder", "ok", "Created it just now.");
+      } else if (f.ok) setStep("folder", "ok", "It was already there."); else throw ["folder", `Error ${f.status}.`];
+      const stamp = new Date().toLocaleString("en-CA");
+      const name = "Sign-in test (safe to delete).txt";
+      const body = `Saved from ${standalone ? "the home-screen app" : "Safari"} by ${account.username} on ${stamp}.`;
+      const up = await G("PUT", base + enc(`${C.parent}/${C.folder}/${name}`) + ":/content", body, "text/plain");
+      if (!up.ok) throw ["upload", `Couldn't save (${up.status}).`];
+      setStep("upload", "ok", name);
+      const back = await G("GET", `/drives/${C.driveId}/items/${up.json.id}/content`);
+      if (!back.ok || back.text.indexOf(stamp) < 0) throw ["read", "The file didn't read back the same."];
+      setStep("read", "ok");
+      $("#result").innerHTML = `<b>It works.</b> This iPad can save to SharePoint. <a href="${f.json.webUrl || up.json.webUrl}" target="_blank" rel="noopener">Open the folder</a>.<br>Last step: close this app completely, reopen it tomorrow and tap <b>Run the test again</b>. That checks it stays signed in.`;
+      log("ALL OK");
+    } catch (e) {
+      if (Array.isArray(e)) { setStep(e[0], "bad", e[1]); log("FAILED at " + e[0] + ": " + e[1]); }
+      else { log("error: " + (e.errorCode || "") + " " + (e.message || e)); $("#result").textContent = "Something went wrong. Tap Copy below and send it to Harry."; }
+    } finally { $("#bRun").disabled = !account; }
+  }
+
+  $("#bSignIn").onclick = async () => { log("going to Microsoft sign-in"); try { await pca.loginRedirect({ scopes, prompt: "select_account" }); } catch (e) { log("couldn't start sign-in: " + (e.errorCode || e.message)); } };
+  $("#bRun").onclick = run;
+  $("#bCopy").onclick = async () => { try { await navigator.clipboard.writeText($("#log").textContent); $("#bCopy").textContent = "Copied"; } catch (e) { $("#bCopy").textContent = "Couldn't copy: select the text instead"; } };
+  $("#bOut").onclick = async () => { localStorage.removeItem("sp-log"); try { await pca.logoutRedirect({ account, postLogoutRedirectUri: location.origin + location.pathname }); } catch (e) { log("sign-out: " + e.message); } };
+  if (account) { $("#bSignIn").textContent = "Sign in again (different account)"; $("#bRun").disabled = false; run(); }
+})();
+</script>
+</body>
+</html>
