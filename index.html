@@ -16,7 +16,7 @@
 </head>
 <body class="at-home">
 <header id="bar">
-  <div class="brand"><b>STG</b> Marketing Consultation</div>
+  <div class="brand" id="brand"><b>STG</b> Marketing Consultation</div>
   <div class="tools edit-only">
     <button id="tPen" class="tool on" aria-label="Pen">
       <svg viewBox="0 0 24 24"><path d="M3 21l3.8-1 11-11-2.8-2.8-11 11L3 21z"/><path d="M14.5 5.5l2.8 2.8 1.9-1.9a1 1 0 000-1.4l-1.4-1.4a1 1 0 00-1.4 0l-1.9 1.9z"/></svg><span>Pen</span></button>
@@ -36,9 +36,12 @@
 <button id="updbar" class="updbar" hidden>A new version is ready. Tap here to update. Your work is saved.</button>
 
 <main id="home" class="home-only">
-  <button id="homeNew" class="newcard"><b>＋ New Marketing Consultation</b><small>Starts with today's date. Everything saves as you go.</small></button>
-  <h2>Your consultations</h2>
-  <p class="hint">Tap one to open it. It opens where you stopped.</p>
+  <div class="newrow">
+    <button id="homeNew" class="newcard"><span class="tag lead">FIRST VISIT</span><b>＋ Marketing Consultation</b><small>Sellers, the property, room by room, photos. Starts with today's date.</small></button>
+    <button id="homeDetails" class="newcard"><span class="tag details">LISTING SIGNED</span><b>＋ Listing Details</b><small>The house reference for the team. Can start from a consultation.</small></button>
+  </div>
+  <h2>Your forms</h2>
+  <p class="hint">Tap one to open it. It opens where you stopped. Everything saves as you go.</p>
   <div id="list"></div>
   <p id="ver" class="ver"></p>
 </main>

@@ -1,7 +1,7 @@
 // Offline cache so the app opens at a listing with weak signal. Bump VERSION on every deploy.
-const VERSION = "lls-v3.8-2026-12-14";
+const VERSION = "lls-v4.0-2026-12-14";
 const ASSETS = ["./", "index.html", "app.css", "app.js", "manifest.webmanifest", "jspdf.umd.min.js",
-  "sheet-layout.json", "page-1.png", "page-2.png", "page-3.png", "page-4.png", "page-5.png",
+  "sheet-layout.json", "details-layout.json", "details-page-1.png", "details-page-2.png", "details-page-3.png", "details-page-4.png", "details-page-5.png", "details-page-6.png", "details-page-7.png", "page-1.png", "page-2.png", "page-3.png", "page-4.png", "page-5.png",
   "page-5-flow.png", "notes-card.png", "systems-card.png", "deficiencies-card.png", "services-card.png", "inclusions-card.png", "rooms-page.png", "blank-page.png", "room-card.png", "room-card-white.png", "icon-180.png", "icon-192.png", "icon-512.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => {

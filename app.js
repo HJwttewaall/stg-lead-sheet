@@ -3,13 +3,15 @@
    box types or dictates, ticks a box, or opens a pick list. Several photos per room. Every property is kept
    (Forms). Works offline. Exports PDF. Engine shared with STG Field Notes. */
 (() => {
-  const APP_VERSION = "3.8 · Dec 14, 2026";
+  const APP_VERSION = "4.0 · Dec 14, 2026";
+  const APP_NAME = "STG Marketing Consultation";
   "use strict";
 
   const SHEET_W = 816, SHEET_H = 1056;
   const INK = "#14213D", PEN_W = 2.1, ERASE_R = 11, PHOTO_MAX_SIDE = 4096, PHOTO_MAX_PIXELS = 2.4e6, WIDE = 2.1;
   const FORMS = {
-    sheet: { title: "Marketing Consultation", tag: "CONSULTATION", layout: "sheet-layout.json", prefix: "" },
+    sheet: { title: "Marketing Consultation", tag: "FIRST VISIT", layout: "sheet-layout.json", prefix: "" },
+    details: { title: "Listing Details", tag: "LISTING SIGNED", layout: "details-layout.json", prefix: "details-" },
   };
   // Room picker. "to" = the matching Listing Details row, so notes + photos carry over.
   const ROOM_CHOICES = [
@@ -19,7 +21,8 @@
   const WALK_ORDER = 0;           // no "Next room" suggestion: her main rooms are printed on the sheet
   const ROOM_ALIASES = { master: "master", "masterbedroom": "master", "primary": "master", "masterbath": "master-bath", "ensuite": "master-bath",
     "living": "living", "dining": "dining", "family": "family", "bed2": "bed-2", "bed3": "bed-3", "bed4": "bed-4", "bedroom2": "bed-2",
-    "bedroom3": "bed-3", "bedroom4": "bed-4", "yard": "backyard", "backyard": "backyard", "laundryroom": "laundry", "breakfast": "breakfast-area" };
+    "bedroom3": "bed-3", "bedroom4": "bed-4", "yard": "backyard", "backyard": "backyard", "laundryroom": "laundry", "breakfast": "breakfast-area",
+    "primarybedroom": "master", "primaryensuite": "master-bath", "powderroom": "main-floor-powder", "powder": "main-floor-powder", "mainfloorpowder": "main-floor-powder" };
   const norm = s => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
   function detailsRoomFor(name) {
     const n = norm(name); if (!n) return null;
@@ -330,7 +333,10 @@
   }
   async function switchTo(meta) { await leaveDoc(); await openDoc(meta); try { localStorage.setItem("last-doc", meta.id); } catch (e) {} }
 
-  function setTitle() {}           // her toolbar stays as it was; the property shows in Forms
+  const brandHtml = t => esc(t).replace(/^STG/, "<b>STG</b>");
+  function setTitle() {            // the top bar names the form she is in; the property shows in the list
+    const b = $("#brand"); if (b) b.innerHTML = cur ? `<b>STG</b> ${esc(FORMS[cur.meta.type].title)}` : brandHtml(APP_NAME);
+  }
   function touch() { if (!cur) return; cur.meta.updated = Date.now(); saveDocs(); }
 
   const pct = (v, t) => (v / t * 100) + "%";
@@ -987,28 +993,41 @@
     rememberSpot(true); await flushInk(); await saveDocs();
     await leaveDoc();
     try { localStorage.removeItem("last-doc"); } catch (e) {}
-    showHome(); toast("Saved. Tap a consultation to open it again.");
+    showHome(); toast("Saved. Tap it in your list to open it again.");
   }
-  function showHome() { document.body.className = "at-home"; renderHome(); window.scrollTo({ top: 0 }); }
+  function showHome() { document.body.className = "at-home"; const b = $("#brand"); if (b) b.innerHTML = brandHtml(APP_NAME); renderHome(); window.scrollTo({ top: 0 }); }
   async function renderHome() {
     const list = $("#list"); if (!list) return;
     // older entries don't carry the appointment yet: read it from the saved form once
-    for (const d of docs) if (!d.appt) {
+    for (const d of docs) if (!d.appt && d.type !== "details") {
       try { const t = (await DB.get(`d:${d.id}:text`)) || {}; d.appt = { date: t.date || "", where: t["appointment-time-place"] || "" }; } catch (e) { d.appt = { date: "", where: "" }; }
     }
     saveDocs();
     list.innerHTML = "";
-    if (!docs.length) { list.innerHTML = `<div class="empty-list">No consultations yet. Tap <b>New Marketing Consultation</b> above.</div>`; }
+    if (!docs.length) { list.innerHTML = `<div class="empty-list">Nothing saved yet. Start a <b>Marketing Consultation</b> or <b>Listing Details</b> above.</div>`; }
     const today = todayIso(), dated = d => isoDay(d.appt && d.appt.date) ? d.appt.date : "";
+    const cons = docs.filter(d => d.type !== "details"), dets = docs.filter(d => d.type === "details");
     const groups = [
-      ["Today & upcoming", docs.filter(d => dated(d) && dated(d) >= today).sort((a, b) => dated(a).localeCompare(dated(b)) || b.updated - a.updated)],
-      ["Past", docs.filter(d => dated(d) && dated(d) < today).sort((a, b) => dated(b).localeCompare(dated(a)) || b.updated - a.updated)],
-      ["No appointment date yet", docs.filter(d => !dated(d)).sort((a, b) => b.updated - a.updated)],
+      ["Today & upcoming", cons.filter(d => dated(d) && dated(d) >= today).sort((a, b) => dated(a).localeCompare(dated(b)) || b.updated - a.updated)],
+      ["Listing Details", dets.slice().sort((a, b) => b.updated - a.updated)],
+      ["Past consultations", cons.filter(d => dated(d) && dated(d) < today).sort((a, b) => dated(b).localeCompare(dated(a)) || b.updated - a.updated)],
+      ["No appointment date yet", cons.filter(d => !dated(d)).sort((a, b) => b.updated - a.updated)],
     ];
     for (const [title, items] of groups) {
       if (!items.length) continue;
       list.append(el("h3", "group", `${esc(title)} <span>${items.length}</span>`));
       for (const d of items) {
+        if (d.type === "details") {
+          const lead = docs.find(x => x.id === d.leadId);
+          const row = el("div", "frow");
+          const open = el("button", "fopen", `<b><span class="tag details">LISTING DETAILS</span>${esc(d.name || "Untitled")}</b>
+            <span class="appt">${lead ? `From the consultation: ${esc(lead.name || "Untitled")}` : "Started on its own"}</span>
+            <small>Last updated ${fmtDate(d.updated)}${d.spot && d.spot.n ? ` · stopped on page ${d.spot.n}` : ""}</small>`);
+          open.onclick = () => openDoc(d);
+          const go = el("button", "fgo", "Open"); go.onclick = () => openDoc(d);
+          const del = el("button", "fdel", "Delete"); del.onclick = () => confirmDelete(d);
+          row.append(open, go, del); list.append(row); continue;
+        }
         const day = dated(d), a = d.appt || {};
         const tag = !day ? "" : day === today ? `<span class="atag today">Today</span>` : day > today ? `<span class="atag soon">Upcoming</span>` : `<span class="atag done">Done</span>`;
         const when = day ? fmtLongDay(day) : (a.date ? esc(a.date) : "Not set");
@@ -1020,8 +1039,11 @@
           <small>Last updated ${fmtDate(d.updated)}${stopped}</small>`);
         open.onclick = () => openDoc(d);
         const go = el("button", "fgo", "Open"); go.onclick = () => openDoc(d);
+        const has = docs.find(x => x.type === "details" && x.leadId === d.id);
+        const det = el("button", "fdet", has ? "Listing<br>Details" : "Start<br>Details");
+        det.onclick = () => startDetailsFromLead(d);
         const del = el("button", "fdel", "Delete"); del.onclick = () => confirmDelete(d);
-        row.append(open, go, del); list.append(row);
+        row.append(open, go, det, del); list.append(row);
       }
     }
     const ver = $("#ver"); if (ver) ver.textContent = "Version " + APP_VERSION;
@@ -1044,48 +1066,71 @@
     const k = Math.min(to.w / from.w, to.h / from.h, 1);
     return strokes.map(st => ({ pts: st.pts.map(([x, y, pr]) => [to.x + (x - from.x) * k, to.y + (y - from.y) * k, pr]) }));
   };
+  // where each box of a consultation sits, for the number of rooms it has (the sections after the rooms flow)
+  function leadGeometry(L, rooms) {
+    const fields = [...(L.fields || [])], slots = [...(L.slots || [])], roomsAt = [];
+    if (L.rooms) {
+      const R = L.rooms, at = flow(L, rooms);
+      for (let n = 1; n <= rooms; n++) { const p = at.pos[n]; if (p) roomsAt[n] = { pageKey: p.pageKey, notes: { x: R.x + R.notes.x, y: p.y + R.notes.y, w: R.notes.w, h: R.notes.h } }; }
+      blocksGeom(L, rooms).forEach(b => { fields.push(...b.fields); slots.push(...b.slots); });
+    }
+    return { fields, slots, roomsAt };
+  }
+  const ALSO_COPY = { "do-you-live-in-the-property-now-yes": "occupied-by-owner" };   // same answer, different question
   async function prefillFromLead(detailsId, leadId) {
-    const L = await getLayout("lead"), D = await getLayout("details");
+    const lead = docs.find(d => d.id === leadId);
+    const L = await getLayout((lead && lead.type) || "sheet"), D = await getLayout("details");
     const lText = (await DB.get(`d:${leadId}:text`)) || {}, lInk = inkToMap(await DB.get(`d:${leadId}:ink`));
-    const lRooms = Math.max(1, +(await DB.get(`d:${leadId}:rooms`)) || 1);
-    const text = {}, ink = {}, photos = {};
+    const lRooms = L.rooms ? Math.max(0, +(await DB.get(`d:${leadId}:rooms`)) || 0) : 0;
+    const G = leadGeometry(L, lRooms);
+    const text = {}, ink = {}, photos = {}, times = {};
     const fld = (lay, id) => (lay.fields || []).find(f => f.id === id);
     const pushInk = (key, list) => { (ink[key] = ink[key] || []).push(...list); };
     let n = 0;
-    for (const lf of L.fields || []) {
+    for (const lf of G.fields) {
       if (NO_COPY.has(lf.id)) continue;
-      const df = fld(D, lf.id); if (!df || df.kind !== lf.kind) continue;
+      const df = fld(D, ALSO_COPY[lf.id] || lf.id); if (!df || df.kind !== lf.kind) continue;
       let got = false;
       if (lText[lf.id]) { text[df.id] = lText[lf.id]; got = true; }
       const strokes = (lInk[lf.pageKey] || []).filter(st => st.pts && st.pts.length && inRect(strokeCentre(st), lf, 4));
       if (strokes.length) { pushInk(df.pageKey, moveStrokes(strokes, lf, df)); got = true; }
       if (got) n++;
     }
-    // rooms: matching names go to that Details row; others go to Additional notes + the "Additional" photo box
+    // photos: every photo box the two forms share keeps its photos and the date each was taken
+    const dSlots = new Set((D.slots || []).map(x => x.id));
+    for (const ls of G.slots) {
+      if (!dSlots.has(ls.id)) continue;
+      const pv = asList(await DB.get(`d:${leadId}:p:${ls.id}`)); if (!pv.length) continue;
+      const pt = (await DB.get(`d:${leadId}:pt:${ls.id}`)) || [];
+      photos[ls.id] = pv; times[ls.id] = pv.map((_, i) => pt[i] || 0); n++;
+    }
+    // rooms she added: a matching name goes to that row; the rest go to Additional notes + the "Additional" photo box
     const extras = [];
     for (let r = 1; r <= lRooms; r++) {
       const name = lText[`room-${r}-name`] || "", notes = lText[`room-${r}-notes`] || "";
-      const pv = asList(await DB.get(`d:${leadId}:p:room-${r}`));
-      const target = detailsRoomFor(name);
-      const tmpCur = { layout: L };
-      const g = roomGeom(tmpCur.layout, r);
-      const notesInk = (lInk[g.pageKey] || []).filter(st => st.pts && st.pts.length && inRect(strokeCentre(st), g.notes, 4));
+      const pv = asList(await DB.get(`d:${leadId}:p:room-${r}`)), pt = (await DB.get(`d:${leadId}:pt:room-${r}`)) || [];
+      const g = G.roomsAt[r];
+      const notesInk = g ? (lInk[g.pageKey] || []).filter(st => st.pts && st.pts.length && inRect(strokeCentre(st), g.notes, 4)) : [];
       if (!name && !notes && !pv.length && !notesInk.length) continue;
-      if (target) {
-        const df = fld(D, `${target}-details`);
+      const target = detailsRoomFor(name), df = target && fld(D, `${target}-details`);
+      if (df) {
         if (notes) text[df.id] = text[df.id] ? `${text[df.id]}; ${notes}` : notes;
-        if (notesInk.length && df && !(ink[df.pageKey] || []).some(st => inRect(strokeCentre(st), df, 2))) pushInk(df.pageKey, moveStrokes(notesInk, g.notes, df));
-        if (pv.length) photos[target] = [...(photos[target] || []), ...pv];
-      } else {
-        if (name || notes) extras.push(`${name || "Room " + r}${notes ? ": " + notes : ""}`);
-        if (pv.length) photos["additional"] = [...(photos["additional"] || []), ...pv];
+        if (notesInk.length && !(ink[df.pageKey] || []).some(st => inRect(strokeCentre(st), df, 2))) pushInk(df.pageKey, moveStrokes(notesInk, g.notes, df));
+      } else if (name || notes) extras.push(`${name || "Room " + r}${notes ? ": " + notes : ""}`);
+      const box = df ? target : "additional";
+      if (pv.length) {
+        photos[box] = [...(photos[box] || []), ...pv];
+        times[box] = [...(times[box] || []), ...pv.map((_, i) => pt[i] || 0)];
       }
       n++;
     }
-    if (extras.length) text["notes"] = extras.join("\n");
-    if (!text["property-address"]) { const lead = docs.find(d => d.id === leadId); if (lead && lead.name && lead.name !== "Untitled") text["property-address"] = lead.name; }
+    if (extras.length) text["notes"] = "Other rooms from the consultation:\n" + extras.join("\n");
+    if (!text["property-address"] && lead && lead.name && lead.name !== "Untitled") text["property-address"] = lead.name;
     await DB.set(`d:${detailsId}:text`, text); await DB.set(`d:${detailsId}:ink`, ink);
-    for (const [slot, list] of Object.entries(photos)) await DB.set(`d:${detailsId}:p:${slot}`, list);
+    for (const [slot, list] of Object.entries(photos)) {
+      await DB.set(`d:${detailsId}:p:${slot}`, list);
+      if ((times[slot] || []).some(Boolean)) await DB.set(`d:${detailsId}:pt:${slot}`, times[slot]);
+    }
     return n;
   }
 
@@ -1095,13 +1140,13 @@
     let copied = 0;
     if (type === "details" && leadId) { try { copied = await prefillFromLead(meta.id, leadId); } catch (e) { console.warn("prefill failed", e); } }
     else {                                                    // a new consultation starts with today's date (she can change it)
-      const t = { date: todayIso() }; if (name) t["property-address"] = name;    // the form's name is the address
+      const t = type === "details" ? {} : { date: todayIso() }; if (name) t["property-address"] = name;    // the form's name is the address
       await DB.set(`d:${meta.id}:text`, t);
     }
     docs.push(meta); await saveDocs(); await leaveDoc(); await openDoc(meta);
-    if (leadId) toast(copied ? `Copied ${copied} item${copied > 1 ? "s" : ""} from the Marketing Consultation, rooms and photos included.`
-                             : "Linked to the Marketing Consultation. Its photos are in each photo box.");
-    else if (docs.length > 1) toast("New consultation started. The one you were on is saved under Forms.");
+    if (leadId) toast(copied ? `Carried ${copied} answer${copied > 1 ? "s" : ""} over from the Marketing Consultation, rooms and photos included. Check each with the seller.`
+                             : "Linked to the Marketing Consultation. Nothing to carry over yet.");
+    else if (docs.length > 1) toast(`New ${FORMS[type].title} started. Everything else is saved in your list.`);
   }
 
   function nameDialog(title, initial, cta, onOk, extra) {
@@ -1114,15 +1159,22 @@
   }
   function newSheet() {
     nameDialog("New Marketing Consultation", "", "Start", name => createDoc("sheet", name));
-    $("#sheetBody").insertBefore(el("p", "tip", "The sheet you're on stays saved. Find it any time under Forms. The address is optional; you can write it on page 1."), $("#sheetBody").firstChild);
+    $("#sheetBody").insertBefore(el("p", "tip", "Anything you're working on stays saved in your list. The address is optional; you can write it on page 1."), $("#sheetBody").firstChild);
+  }
+  function chooseNew() {                       // top bar "New": which form?
+    const body = openModal("Start something new");
+    const a = el("button", "newcard small", `<span class="tag lead">FIRST VISIT</span><b>Marketing Consultation</b><small>Sellers, the property, room by room, photos</small>`);
+    const b = el("button", "newcard small", `<span class="tag details">LISTING SIGNED</span><b>Listing Details</b><small>The house reference for the team. Can start from a consultation.</small>`);
+    a.onclick = () => { closeModal(); setTimeout(newSheet, 30); }; b.onclick = () => { closeModal(); setTimeout(newDetails, 30); };
+    body.append(a, b);
   }
   function newDetails() {
     let chosen = null;
-    const leads = docs.filter(d => d.type === "lead").sort((a, b) => b.updated - a.updated);
+    const leads = docs.filter(d => d.type !== "details").sort((a, b) => b.updated - a.updated);
     nameDialog("New Listing Details", "", "Start", name => createDoc("details", name || (chosen && chosen.name), chosen && chosen.id), body => {
       if (!leads.length) return;
-      body.append(el("div", "lbl2", "Start from a Marketing Consultation (copies property details, rooms and photos)"));
-      leads.slice(0, 6).forEach(l => {
+      body.append(el("div", "lbl2", "Start from a Marketing Consultation (carries over the property, rooms, photos and deficiencies)"));
+      leads.slice(0, 8).forEach(l => {
         const b = el("button", "choice", `${esc(l.name)}<small>Marketing Consultation · ${fmtDate(l.updated)}</small>`);
         b.onclick = () => {
           const on = chosen !== l; chosen = on ? l : null;
@@ -1140,7 +1192,7 @@
   }
   function confirmDelete(d) {
     const body = openModal(`Delete "${d.name}"?`);
-    body.innerHTML = `<p>This removes this consultation and its photos from this iPad. It can't be undone. Save the PDF first if you need it.</p>`;
+    body.innerHTML = `<p>This removes this ${esc(FORMS[d.type] ? FORMS[d.type].title : "form")} and its photos from this iPad. It can't be undone. Save the PDF first if you need it.</p>`;
     const b = el("button", "big danger", "Delete"); body.append(b);
     const back = el("button", "big light", "Keep it"); back.onclick = closeModal; body.append(back);
     b.onclick = async () => {
@@ -1182,6 +1234,12 @@
   /* ---------------- updates ---------------- */
   // What's new, shown once the first time each version opens. Newest first; keep it short and in Sue's words.
   const WHATS_NEW = [
+    ["4.0 · Dec 14, 2026", [
+      "Listing Details is back, in this app. The start screen has two choices: Marketing Consultation or Listing Details.",
+      "Start Listing Details from a consultation (the Start Details button in your list): the property, rooms, photos, inclusions and deficiencies carry over. Check each with the seller.",
+      "Listing Details uses the same wording as the consultation, and its last page is Deficiencies & Disclosure.",
+      "The top bar's New button now asks which form to start.",
+    ]],
     ["3.8 · Dec 14, 2026", [
       "Services & Warranties and Inclusions & Exclusions now come after Systems & Updates, near the end of the consultation.",
       "The old page 3 is gone, so the consultation is one page shorter. Page numbers now count every page, including added ones.",
@@ -1271,7 +1329,8 @@
     $("#bSave").onclick = openSaveDialog;
     $("#bExit").onclick = saveAndExit;
     $("#homeNew").onclick = newSheet;
-    $("#bNew").onclick = newSheet;
+    $("#homeDetails").onclick = newDetails;
+    $("#bNew").onclick = chooseNew;
     document.querySelectorAll("[data-close]").forEach(b => b.onclick = () => { closeModal(); $("#viewer").hidden = true; });
     $("#sheet").addEventListener("click", e => { if (e.target.id === "sheet") closeModal(); });
     const onPicked = async e => {

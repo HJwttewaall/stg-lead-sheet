@@ -163,3 +163,19 @@ body.at-home .edit-only, body.editing .home-only { display: none !important; }
 /* ---------- 3.7: photo dates ---------- */
 .gtime { font-size: 12.5px; color: var(--muted); text-align: center; }
 .viewer .vtime { position: absolute; left: 0; right: 0; bottom: 18px; text-align: center; color: #fff; font-size: 15px; text-shadow: 0 1px 3px rgba(0,0,0,.8); }
+
+/* 4.0: two forms */
+.newrow { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+@media (max-width: 600px) { .newrow { grid-template-columns: 1fr; } }
+.newrow .newcard { height: 100%; }
+.newcard.small { padding: 14px 16px 16px; } .newcard.small b { font-size: 19px; }
+.tag { display: inline-block; font-size: 10.5px; font-weight: 800; letter-spacing: .8px; padding: 3px 7px; border-radius: 5px; align-self: flex-start; margin-right: 8px; vertical-align: 2px; }
+.tag.lead { background: #F5F0E6; color: #8A6A22; }
+.tag.details { background: #E7EBF3; color: var(--navy); }
+.fdet { border: 1.5px solid var(--navy); background: #fff; color: var(--navy); font-weight: 700; border-radius: 12px; padding: 0 12px; font-size: 13.5px; line-height: 1.15; }
+.pick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; max-height: 50vh; overflow: auto; }
+.pick button { padding: 0; border: 0; background: #EEF0F4; border-radius: 8px; overflow: hidden; aspect-ratio: 4/3; }
+.pick img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.choice { text-align: left; height: auto; min-height: 52px; padding: 10px 14px; border-radius: 12px; border: 1.5px solid var(--line); background: #fff; font-size: 16px; color: var(--navy); }
+.choice.sel { border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold) inset; }
+.choice small { display: block; color: var(--muted); font-size: 12.5px; }
