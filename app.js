@@ -3,7 +3,7 @@
    box types or dictates, ticks a box, or opens a pick list. Several photos per room. Every property is kept
    (Forms). Works offline. Exports PDF. Engine shared with STG Field Notes. */
 (() => {
-  const APP_VERSION = "3.7 · Dec 13, 2026";
+  const APP_VERSION = "3.8 · Dec 14, 2026";
   "use strict";
 
   const SHEET_W = 816, SHEET_H = 1056;
@@ -138,7 +138,7 @@
     } catch (e) { console.warn("load failed", e); }
     if (layout.rooms) await migrateOldLeadPhotos();
     if (layout.layoutVersion && (meta.lv || 0) < layout.layoutVersion) {
-      try { if ((meta.lv || 0) < 4) moveInkToV4(); else moveInkV4toV5(); await DB.set(`d:${id}:ink`, cur.strokes); } catch (e) { console.warn("ink move failed", e); }
+      try { const lv = meta.lv || 0; if (lv < 4) moveInkToV4(); else if (lv < 5) moveInkV4toV5(); else if (lv < 6) moveBlocksV5toV6(); movePagesToV6(); await DB.set(`d:${id}:ink`, cur.strokes); } catch (e) { console.warn("ink move failed", e); }
       meta.lv = layout.layoutVersion; saveDocs();
     }
     buildPages();
@@ -223,6 +223,34 @@
         else put(by("systems").pageKey, st, by("systems").y - oSys.y);
       } else if (key === oNotes.key && cy >= oNotes.y && cy < oNotes.y + oNotes.h) put(by("notes").pageKey, st, by("notes").y - oNotes.y);
       else put(key, st, 0);
+    }
+    cur.strokes = out;
+  }
+  // 3.8 added Services & Warranties and Inclusions & Exclusions after Systems & Updates: the sections after them move down.
+  function moveBlocksV5toV6() {
+    const L = cur.layout, n = cur.rooms, M = L.moves6, F = L.rooms.flow;
+    let key = F.startKey, y = F.startY, k = 0;
+    const np = kind => { k++; key = "r" + k; y = kind === "rooms" ? F.contTop : F.blankTop; };
+    for (let i = 1; i <= n; i++) { if (y + L.rooms.h > F.limit) np("rooms"); y += L.rooms.h; }
+    const old = M.oldBlocks.map((h, i) => { if (y + h > F.limit) np("blank"); const at = { id: M.oldIds[i], key, y, h }; y += h; return at; });
+    const nb = flow(L, n).blocks, ids = L.rooms.blocks.map(b => b.id), out = {};
+    const put = (key, st, dy) => (out[key] = out[key] || []).push(dy ? { pts: st.pts.map(([x, y, p]) => [x, y + dy, p]) } : st);
+    for (const [key, list] of Object.entries(cur.strokes)) for (const st of list) {
+      if (!st.pts || !st.pts.length) continue;
+      const cy = strokeCentre(st)[1], o = old.find(b => b.key === key && cy >= b.y && cy < b.y + b.h);
+      if (o) { const b = nb[ids.indexOf(o.id)]; put(b.pageKey, st, b.y - o.y); } else put(key, st, 0);
+    }
+    cur.strokes = out;
+  }
+  // Writing in the two sections that left pages 2 and 3 goes with them.
+  function movePagesToV6() {
+    const L = cur.layout, M = L.moves6, nb = flow(L, cur.rooms).blocks, ids = L.rooms.blocks.map(b => b.id), out = {};
+    const to = [[M.servicesFrom, nb[ids.indexOf("services")]], [M.inclusionsFrom, nb[ids.indexOf("inclusions")]]];
+    const put = (key, st, dy) => (out[key] = out[key] || []).push(dy ? { pts: st.pts.map(([x, y, p]) => [x, y + dy, p]) } : st);
+    for (const [key, list] of Object.entries(cur.strokes)) for (const st of list) {
+      if (!st.pts || !st.pts.length) continue;
+      const cy = strokeCentre(st)[1], m = to.find(([f]) => f.key === key && cy >= f.y0 && cy < f.y1);
+      if (m) put(m[1].pageKey, st, m[1].y + m[0].dy); else put(key, st, 0);
     }
     cur.strokes = out;
   }
@@ -1063,7 +1091,7 @@
 
   async function createDoc(type, name, leadId) {
     const now = Date.now();
-    const meta = { id: newId(), type, name: name || "Untitled", leadId: leadId || null, created: now, updated: now, lv: 5 };
+    const meta = { id: newId(), type, name: name || "Untitled", leadId: leadId || null, created: now, updated: now, lv: 6 };
     let copied = 0;
     if (type === "details" && leadId) { try { copied = await prefillFromLead(meta.id, leadId); } catch (e) { console.warn("prefill failed", e); } }
     else {                                                    // a new consultation starts with today's date (she can change it)
@@ -1154,6 +1182,11 @@
   /* ---------------- updates ---------------- */
   // What's new, shown once the first time each version opens. Newest first; keep it short and in Sue's words.
   const WHATS_NEW = [
+    ["3.8 · Dec 14, 2026", [
+      "Services & Warranties and Inclusions & Exclusions now come after Systems & Updates, near the end of the consultation.",
+      "The old page 3 is gone, so the consultation is one page shorter. Page numbers now count every page, including added ones.",
+      "Anything already written in those sections moves with them.",
+    ]],
     ["3.7 · Dec 13, 2026", [
       "Systems & Updates is marked Optional at this visit: fill it in if it comes up; full details are confirmed at listing.",
       "New section after Systems: Deficiencies noticed today, with its own photo box. Note anything you see (damage, wear, what the seller mentions).",
