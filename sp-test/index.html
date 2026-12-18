@@ -44,6 +44,8 @@
     <p id="mode"></p>
     <p>Signed in: <span id="who">not yet</span></p>
     <button id="bSignIn" class="gold">Sign in with Microsoft</button>
+    <button id="bFresh" class="light">Sign in with a different account</button>
+    <p>Sue: sign in as <b>Susan@SusanTaylorGroup.onmicrosoft.com</b>. If Microsoft asks "Work or school" or "Personal", choose <b>Work or school</b>.</p>
     <button id="bRun" class="light" disabled>Run the test again</button>
   </div>
   <div class="card">
@@ -151,6 +153,11 @@
   }
 
   $("#bSignIn").onclick = async () => { log("going to Microsoft sign-in"); try { await pca.loginRedirect({ scopes, prompt: "select_account" }); } catch (e) { log("couldn't start sign-in: " + (e.errorCode || e.message)); } };
+  $("#bFresh").onclick = async () => {        // forget the remembered account here and type one in fresh
+    log("fresh sign-in (prompt=login)");
+    try { for (const a of pca.getAllAccounts()) await pca.clearCache({ account: a }); } catch (e) { log("clear cache: " + e.message); }
+    try { await pca.loginRedirect({ scopes, prompt: "login" }); } catch (e) { log("couldn't start sign-in: " + (e.errorCode || e.message)); }
+  };
   $("#bRun").onclick = run;
   $("#bCopy").onclick = async () => { try { await navigator.clipboard.writeText($("#log").textContent); $("#bCopy").textContent = "Copied"; } catch (e) { $("#bCopy").textContent = "Couldn't copy: select the text instead"; } };
   $("#bOut").onclick = async () => { localStorage.removeItem("sp-log"); try { await pca.logoutRedirect({ account, postLogoutRedirectUri: location.origin + location.pathname }); } catch (e) { log("sign-out: " + e.message); } };
