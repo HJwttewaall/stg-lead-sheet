@@ -3,7 +3,7 @@
    box types or dictates, ticks a box, or opens a pick list. Several photos per room. Every property is kept
    (Forms). Works offline. Exports PDF. Engine shared with STG Field Notes. */
 (() => {
-  const APP_VERSION = "4.0 · Dec 14, 2026";
+  const APP_VERSION = "4.1 · Dec 30, 2026";
   const APP_NAME = "STG Marketing Consultation";
   "use strict";
 
@@ -1234,6 +1234,10 @@
   /* ---------------- updates ---------------- */
   // What's new, shown once the first time each version opens. Newest first; keep it short and in Sue's words.
   const WHATS_NEW = [
+    ["4.1 · Dec 30, 2026", [
+      "Page 1: the question now reads \"Have you attempted to sell the home in the past? / Motivation for selling?\"",
+      "Page 2: a big open box at the bottom for Upgrades or modifications.",
+    ]],
     ["4.0 · Dec 14, 2026", [
       "Listing Details is back, in this app. The start screen has two choices: Marketing Consultation or Listing Details.",
       "Start Listing Details from a consultation (the Start Details button in your list): the property, rooms, photos, inclusions and deficiencies carry over. Check each with the seller.",

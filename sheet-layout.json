@@ -419,7 +419,7 @@
    "h": 39.5,
    "kind": "text",
    "lines": 1,
-   "label": "Have you attempted to sell the home in the past?",
+   "label": "Have you attempted to sell the home in the past? / Motivation for selling?",
    "id": "have-you-attempted-to-sell-the-home-in-the-past"
   },
   {
@@ -1103,6 +1103,18 @@
    "lines": 1,
    "label": "Additional: size",
    "id": "additional-size"
+  },
+  {
+   "page": 1,
+   "pageKey": "f1",
+   "x": 48,
+   "y": 640,
+   "w": 720,
+   "h": 321.5,
+   "kind": "text",
+   "lines": 10,
+   "label": "Upgrades or modifications",
+   "id": "upgrades-or-modifications"
   }
  ],
  "rooms": {
