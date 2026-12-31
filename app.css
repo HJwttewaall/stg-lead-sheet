@@ -203,3 +203,8 @@ textarea.code { width: 100%; font: 14px/1.5 ui-monospace, Menlo, monospace; padd
 .sendlist { max-height: 42vh; overflow: auto; margin: 0; } .choice:disabled { opacity: .55; }
 .sendlist .choice.sel::after { content: "✓"; float: right; color: var(--gold); font-weight: 800; margin-top: -20px; }
 .card > [data-close][hidden] { display: none; }
+.whobar { width: min(calc(100vw - 16px), 1100px); margin: 0 auto 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: 14.5px; }
+.whobar[hidden] { display: none; } .whobar .names { display: flex; flex-wrap: wrap; gap: 6px 14px; flex: 1; }
+.name::before, .person::before, .spbar .spme::before { content: ""; display: inline-block; width: 11px; height: 11px; border-radius: 50%; background: var(--c); margin-right: 7px; vertical-align: -1px; }
+.name { font-weight: 600; } .whobar button { min-height: 44px; border-radius: 10px; border: 1.5px solid var(--line); background: #fff; padding: 0 14px; font-size: 14.5px; color: var(--navy); }
+.whobar button.asks { border-color: #C98A00; background: #FDF3DC; } .choice.answer { font-size: 18px; white-space: pre-wrap; }
