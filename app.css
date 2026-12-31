@@ -182,3 +182,24 @@ body.at-home .edit-only, body.editing .home-only { display: none !important; }
 
 /* 4.2 */
 .saved.bad { background: #A12A2A; color: #fff; opacity: 1; font-weight: 700; padding: 5px 10px; border-radius: 8px; }
+
+/* 4.3: SharePoint */
+.spbar { display: flex; align-items: center; gap: 10px; background: #fff; border-radius: 12px; padding: 10px 12px 10px 14px; margin: 0 0 12px; font-size: 15px; box-shadow: 0 1px 6px rgba(27,42,73,.1); border-left: 5px solid #3D8B5F; }
+.spbar[hidden], .sp[hidden], #list .fopen .sp[hidden], .spfoot[hidden], .spbar button[hidden] { display: none; }
+.spbar.busy, .spbar.wait { border-left-color: var(--gold); } .spbar.warn { border-left-color: #A12A2A; }
+#spmsg { flex: 1; line-height: 1.35; }
+.spbar button { min-height: 44px; border-radius: 10px; border: 1.5px solid var(--line); background: #fff; padding: 0 14px; font-size: 14.5px; font-weight: 600; color: var(--navy); }
+.spbar .spme::after { content: " ▾"; color: var(--muted); }
+#list .fopen .sp, .sp { font-size: 13.5px; font-weight: 600; color: var(--muted); display: inline-flex; align-items: center; gap: 7px; margin-top: 2px; }
+.sp::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: #A9B1BE; flex: none; }
+.sp.ok { color: #2F6F4B; } .sp.ok::before { background: #3D8B5F; }
+.sp.wait::before, .sp.busy::before { background: var(--gold); } .sp.new { color: #1F5FA8; } .sp.new::before { background: #1F5FA8; }
+.sp.warn { color: #A12A2A; } .sp.warn::before { background: #A12A2A; }
+#remote { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; } #remote h3.group { margin: 18px 4px 2px; font-size: 14px; letter-spacing: .6px; text-transform: uppercase; color: var(--muted); }
+#remote h3.group span { background: #DDE2EA; color: var(--navy); border-radius: 10px; padding: 1px 8px; margin-left: 6px; font-size: 12px; }
+#remote .frow { background: #fff; border-radius: 14px; padding: 8px; box-shadow: 0 1px 6px rgba(27,42,73,.1); } #remote .fopen { border: 0; padding: 8px 10px; gap: 4px; }
+.spfoot { text-align: center; font-size: 14px; color: var(--muted); margin: 26px 0 0; } .spfoot button { min-height: 44px; border: 0; background: none; color: #1F5FA8; font-weight: 700; padding: 0 10px; }
+textarea.code { width: 100%; font: 14px/1.5 ui-monospace, Menlo, monospace; padding: 12px; border: 1.5px solid var(--line); border-radius: 12px; color: var(--navy); background: #F7F8FA; resize: none; word-break: break-all; -webkit-user-select: text; user-select: text; }
+.sendlist { max-height: 42vh; overflow: auto; margin: 0; } .choice:disabled { opacity: .55; }
+.sendlist .choice.sel::after { content: "✓"; float: right; color: var(--gold); font-weight: 800; margin-top: -20px; }
+.card > [data-close][hidden] { display: none; }

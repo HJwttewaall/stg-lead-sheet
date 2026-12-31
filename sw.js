@@ -1,6 +1,6 @@
 // Keeps the whole app on the device so it opens at once, with or without signal. Bump VERSION on every deploy
 // (and BUILD in app.js). Each version is one complete set of files, so old and new are never mixed.
-const VERSION = "stg-forms-4.2-2026-12-30";
+const VERSION = "stg-forms-4.3-2026-12-31";
 const ASSETS = ["./", "index.html", "app.css", "app.js", "manifest.webmanifest", "jspdf.umd.min.js",
   "sheet-layout.json", "details-layout.json", "details-page-1.png", "details-page-2.png", "details-page-3.png", "details-page-4.png", "details-page-5.png", "details-page-6.png", "details-page-7.png", "page-1.png", "page-2.png", "page-4.png", 
   "page-5-flow.png", "notes-card.png", "systems-card.png", "deficiencies-card.png", "services-card.png", "inclusions-card.png", "rooms-page.png", "blank-page.png", "room-card.png", "room-card-white.png", "icon-180.png", "icon-192.png", "icon-512.png"];

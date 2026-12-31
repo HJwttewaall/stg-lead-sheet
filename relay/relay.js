@@ -9,7 +9,7 @@
      GET  /v1/ping                       who am I, and can SharePoint be reached
      GET  /v1/forms                      the list of saved forms
      GET  /v1/forms/:id                  one form's live copy
-     PUT  /v1/forms/:id                  save it    (X-Meta: {type,address,by,base,save})
+     PUT  /v1/forms/:id                  save it    (X-Meta: {type,address,by,base,save,appt,lead})
      PUT  /v1/forms/:id/pdf              save its PDF
      GET|PUT /v1/forms/:id/photos/:pid   one photo                                                          */
 
@@ -51,9 +51,13 @@ async function route(req, env) {
   const g = new Graph(env);
   if (parts[1] === "ping" && m === "GET") { await g.item(env.ROOT_ID); return json({ ok: true, device }); }
   if (parts[1] !== "forms") throw new Problem(404, "not-found", "Unknown address.");
-  if (parts.length === 2 && m === "GET") return json({ forms: Object.entries((await readIndex(g)).data.forms).map(([id, f]) => publicEntry(id, f)) });
+  if (parts.length === 2 && m === "GET") return json({ forms: Object.entries((await readIndex(g)).data.forms).filter(([, f]) => !f.gone).map(([id, f]) => publicEntry(id, f)) });
   const id = parts[2]; if (!ID.test(id || "")) throw new Problem(400, "bad-id", "Bad form id.");
-  if (parts.length === 3 && m === "GET") return stream(await g.content(must(await readIndex(g), id).file));
+  if (parts.length === 3 && m === "GET") {
+    const f = must(await readIndex(g), id), r = f.file && await g.content(f.file, true); if (r) return stream(r);
+    if (f.file) await changeIndex(g, d => { if (d.forms[id] && d.forms[id].file === f.file) d.forms[id].gone = 1; });      // its folder was deleted: leave it off the list
+    throw new Problem(404, f.file ? "deleted" : "not-yet", f.file ? "This form was deleted in SharePoint." : "This form is still being saved. Try again in a moment.");
+  }
   if (parts.length === 3 && m === "PUT") return saveForm(g, id, req, device);
   if (parts[3] === "pdf" && parts.length === 4 && m === "PUT") return savePdf(g, id, req);
   if (parts[3] === "photos" && parts.length === 5 && ID.test(parts[4])) {
@@ -104,7 +108,7 @@ class Graph {
   async json(...a) { const r = await this.call(...a); return r && r.json(); }
   item(id, ok404) { return this.json("GET", `/items/${id}?$select=id,name,eTag,size,webUrl,parentReference`, { ok404 }); }
   child(parent, name) { return this.json("GET", `/items/${parent}:/${enc(name)}?$select=id,name,eTag,size,webUrl,folder`, { ok404: true }); }
-  content(id) { return this.call("GET", `/items/${id}/content`); }
+  content(id, ok404) { return this.call("GET", `/items/${id}/content`, { ok404 }); }
   async folder(parent, name) {                                   // find it, or make it
     const have = await this.child(parent, name); if (have) return have;
     try { return await this.json("POST", `/items/${parent}/children`, { type: "application/json", body: JSON.stringify({ name, folder: {}, "@microsoft.graph.conflictBehavior": "fail" }) }); }
@@ -136,7 +140,7 @@ async function changeIndex(g, change) {
   }
 }
 const must = (ix, id) => { const f = ix.data.forms[id]; if (!f) throw new Problem(404, "no-form", "That form isn't in SharePoint yet."); return f; };
-const publicEntry = (id, f) => ({ id, type: f.type, address: f.address, rev: f.rev, updated: f.updated, by: f.by, webUrl: f.webUrl });
+const publicEntry = (id, f) => ({ id, type: f.type, address: f.address, rev: f.rev, updated: f.updated, by: f.by, webUrl: f.webUrl, appt: f.appt, lead: f.lead });
 
 /* ---------------- property folders ---------------- */
 const clean = s => String(s || "").normalize("NFC").replace(/["*:<>?/\\|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").replace(/^[\s.~]+|[\s.]+$/g, "").slice(0, 110);
@@ -156,7 +160,7 @@ async function propertyFolder(g, ix, address, id, had) {
   }
   // The address was corrected. Rename the folder only if this app made it and no other form is in it;
   // a folder the team made, or one another form uses, is never touched.
-  if (had && d.made[had.prop] && !Object.entries(d.forms).some(([i, f]) => i !== id && f.prop === had.prop)) {
+  if (had && d.made[had.prop] && await use(had.prop) && !Object.entries(d.forms).some(([i, f]) => i !== id && f.prop === had.prop)) {
     try { const it = await g.rename(had.prop, name); return { id: it.id, made: true }; } catch (e) { if (e.code !== "exists") throw e; }
   }
   return { id: (await g.folder((await g.folder(g.env.ROOT_ID, LEADS)).id, name)).id, made: true };
@@ -179,19 +183,20 @@ async function saveForm(g, id, req, device) {
   const prop = await propertyFolder(g, ix, address, id, had);
   const subs = {}; for (const s of SUBS) subs[s] = await g.folder(prop.id, s);
   const app = await g.folder(subs[T.sub].id, APP_DIR);
-  let dir = had && had.dir;
+  let dir = had && had.dir; if (dir && !(await g.item(dir, true))) dir = null;         // someone deleted it in SharePoint: file it again
+  const fresh = !dir;                                                                // tells the app to send every photo
   if (!dir) dir = (await g.folder(app.id, `${T.title} ${id}`)).id;
   else if (had.prop !== prop.id) await g.move(dir, app.id);                          // different property: its files go along
-  const rev = base + 1;
+  const rev = base + 1, a = meta.appt || {}, appt = { date: clean(a.date).slice(0, 40), where: clean(a.where).slice(0, 80) }, lead = ID.test(meta.lead || "") ? meta.lead : null;
   // claim the new revision before sending the file, so two people saving at once can't both win
   const entry = await changeIndex(g, d => {
     clash(d.forms[id]); d.made = d.made || {};
     d.props[same(address)] = prop.id; if (prop.made) d.made[prop.id] = 1;
-    return d.forms[id] = { ...(d.forms[id] || {}), type: meta.type, address, prop: prop.id, sub: subs[T.sub].id, dir, rev, by, device, save: token, updated: new Date().toISOString(), webUrl: subs[T.sub].webUrl };
+    return d.forms[id] = { ...(d.forms[id] || {}), type: meta.type, address, prop: prop.id, sub: subs[T.sub].id, dir, rev, by, device, save: token, appt, lead, gone: 0, updated: new Date().toISOString(), webUrl: subs[T.sub].webUrl };
   });
   const file = await g.put(dir, "form.json", req, "application/json");
   if (entry.file !== file.id) await changeIndex(g, d => { if (d.forms[id]) d.forms[id].file = file.id; });
-  return json({ ok: true, rev, folder: subs[T.sub].webUrl, updated: entry.updated });
+  return json({ ok: true, rev, fresh, folder: subs[T.sub].webUrl, updated: entry.updated });
 }
 async function savePdf(g, id, req) {
   const f = must(await readIndex(g), id), name = `${f.address} - ${TYPES[f.type].title}.pdf`;

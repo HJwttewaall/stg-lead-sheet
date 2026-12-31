@@ -3,8 +3,8 @@
    box types or dictates, ticks a box, or opens a pick list. Several photos per room. Every property is kept
    (Forms). Works offline. Exports PDF. Engine shared with STG Field Notes. */
 (() => {
-  const APP_VERSION = "4.2 · Dec 30, 2026";
-  const BUILD = "stg-forms-4.2-2026-12-30";          // same as VERSION in sw.js
+  const APP_VERSION = "4.3 · Dec 31, 2026";
+  const BUILD = "stg-forms-4.3-2026-12-31";          // same as VERSION in sw.js
   const APP_NAME = "STG Marketing Consultation";
   "use strict";
 
@@ -90,8 +90,8 @@
   async function saveAll() {                     // everything in the open form, again
     if (!cur) return true; const c = cur, id = c.meta.id;
     try {
-      await DB.set(`d:${id}:text`, c.text); await DB.set(`d:${id}:ink`, c.strokes); if (c.layout.rooms) await DB.set(`d:${id}:rooms`, c.rooms);
-      for (const [slot, list] of Object.entries(c.photos)) { await DB.set(`d:${id}:p:${slot}`, list); await DB.set(`d:${id}:pt:${slot}`, list.map(stampOf)); }
+      await DB.set(`d:${id}:text`, c.text); await DB.set(`d:${id}:who`, c.who); await DB.set(`d:${id}:ink`, c.strokes); if (c.layout.rooms) await DB.set(`d:${id}:rooms`, c.rooms);
+      for (const [slot, list] of Object.entries(c.photos)) { await DB.set(`d:${id}:p:${slot}`, list); await DB.set(`d:${id}:pt:${slot}`, list.map(stampOf)); await DB.set(`d:${id}:pi:${slot}`, list.map(pidOf)); }
       await DB.set("docs", docs); unsaved = false; if (cur === c) setSaved("Saved"); return true;
     } catch (e) { saveFailed(e); return false; }
   }
@@ -164,16 +164,20 @@
   async function openDoc(meta) {
     let layout;
     try { layout = await getLayout(meta.type); } catch (e) { cantOpen(meta, e); return; }
-    cur = { meta, layout, pages: [], strokes: {}, photos: {}, photoUrls: {}, text: {}, rooms: 0, undo: [], drawing: null, lastPenUp: 0 };
+    cur = { meta, layout, pages: [], strokes: {}, photos: {}, photoUrls: {}, text: {}, who: {}, rooms: 0, undo: [], drawing: null, lastPenUp: 0 };
     const id = meta.id;
     try {
       cur.strokes = inkToMap(await DB.get(`d:${id}:ink`));
       const tx = await DB.get(`d:${id}:text`); if (tx && typeof tx === "object") cur.text = tx;
+      cur.who = (await DB.get(`d:${id}:who`)) || {};
+      if (stampInk(cur.strokes)) await DB.set(`d:${id}:ink`, cur.strokes);
       const keys = (await DB.keys()).filter(k => String(k).startsWith(`d:${id}:p:`));
       for (const k of keys) {
         const slot = String(k).slice(`d:${id}:p:`.length), list = asList(await DB.get(k)); if (!list.length) continue;
         cur.photos[slot] = list;
         const times = (await DB.get(`d:${id}:pt:${slot}`)) || []; list.forEach((b, i) => { if (times[i]) TAKEN.set(b, times[i]); });
+        const pi = (await DB.get(`d:${id}:pi:${slot}`)) || []; list.forEach((b, i) => PID.set(b, pi[i] || { id: newId() }));
+        if (pi.length !== list.length) await DB.set(`d:${id}:pi:${slot}`, list.map(pidOf));
       }
       if (layout.rooms) cur.rooms = Math.max(0, +(await DB.get(`d:${id}:rooms`)) || 0);
     } catch (e) { cur = null; cantOpen(meta, e); return; }
@@ -228,7 +232,7 @@
       return { pos, notes: { key, y } };
     })();
     const nf = flow(cur.layout, n), sys = nf.blocks.find(b => b.id === "systems"), notes = nf.blocks.find(b => b.id === "notes");
-    const out = {}, put = (key, st, dy) => (out[key] = out[key] || []).push(dy ? { pts: st.pts.map(([x, y, p]) => [x, y + dy, p]) } : st);
+    const out = {}, put = (key, st, dy) => (out[key] = out[key] || []).push(dy ? { ...st, pts: st.pts.map(([x, y, p]) => [x, y + dy, p]) } : st);
     for (const [key, list] of Object.entries(cur.strokes)) for (const st of list) {
       if (!st.pts || !st.pts.length) continue;
       const cy = strokeCentre(st)[1];
@@ -255,7 +259,7 @@
     })();
     const nb = flow(L, n).blocks, by = id => nb.find(b => b.id === id);
     const [oSys, oNotes] = oldAt, out = {};
-    const put = (key, st, dy) => (out[key] = out[key] || []).push(dy ? { pts: st.pts.map(([x, y, p]) => [x, y + dy, p]) } : st);
+    const put = (key, st, dy) => (out[key] = out[key] || []).push(dy ? { ...st, pts: st.pts.map(([x, y, p]) => [x, y + dy, p]) } : st);
     for (const [key, list] of Object.entries(cur.strokes)) for (const st of list) {
       if (!st.pts || !st.pts.length) continue;
       const cy = strokeCentre(st)[1];
@@ -276,7 +280,7 @@
     for (let i = 1; i <= n; i++) { if (y + L.rooms.h > F.limit) np("rooms"); y += L.rooms.h; }
     const old = M.oldBlocks.map((h, i) => { if (y + h > F.limit) np("blank"); const at = { id: M.oldIds[i], key, y, h }; y += h; return at; });
     const nb = flow(L, n).blocks, ids = L.rooms.blocks.map(b => b.id), out = {};
-    const put = (key, st, dy) => (out[key] = out[key] || []).push(dy ? { pts: st.pts.map(([x, y, p]) => [x, y + dy, p]) } : st);
+    const put = (key, st, dy) => (out[key] = out[key] || []).push(dy ? { ...st, pts: st.pts.map(([x, y, p]) => [x, y + dy, p]) } : st);
     for (const [key, list] of Object.entries(cur.strokes)) for (const st of list) {
       if (!st.pts || !st.pts.length) continue;
       const cy = strokeCentre(st)[1], o = old.find(b => b.key === key && cy >= b.y && cy < b.y + b.h);
@@ -288,7 +292,7 @@
   function movePagesToV6() {
     const L = cur.layout, M = L.moves6, nb = flow(L, cur.rooms).blocks, ids = L.rooms.blocks.map(b => b.id), out = {};
     const to = [[M.servicesFrom, nb[ids.indexOf("services")]], [M.inclusionsFrom, nb[ids.indexOf("inclusions")]]];
-    const put = (key, st, dy) => (out[key] = out[key] || []).push(dy ? { pts: st.pts.map(([x, y, p]) => [x, y + dy, p]) } : st);
+    const put = (key, st, dy) => (out[key] = out[key] || []).push(dy ? { ...st, pts: st.pts.map(([x, y, p]) => [x, y + dy, p]) } : st);
     for (const [key, list] of Object.entries(cur.strokes)) for (const st of list) {
       if (!st.pts || !st.pts.length) continue;
       const cy = strokeCentre(st)[1], m = to.find(([f]) => f.key === key && cy >= f.y0 && cy < f.y1);
@@ -376,7 +380,7 @@
   function setTitle() {            // the top bar names the form she is in; the property shows in the list
     const b = $("#brand"); if (b) b.innerHTML = cur ? `<b>STG</b> ${esc(FORMS[cur.meta.type].title)}` : brandHtml(APP_NAME);
   }
-  function touch() { if (!cur) return; cur.meta.updated = Date.now(); saveDocs(); }
+  function touch() { if (!cur) return; cur.meta.updated = Math.max(Date.now(), (cur.meta.updated || 0) + 1); saveDocs(); }
 
   const pct = (v, t) => (v / t * 100) + "%";
   const ro = new ResizeObserver(() => cur && cur.pages.forEach(p => sizeCanvas(p)));
@@ -406,8 +410,8 @@
   async function savePhotos(id) {
     const k = `d:${cur.meta.id}:p:${id}`, list = cur.photos[id] || [];
     try {
-      if (list.length) { await DB.set(k, list); await DB.set(`d:${cur.meta.id}:pt:${id}`, list.map(stampOf)); }
-      else { await DB.del(k); await DB.del(`d:${cur.meta.id}:pt:${id}`); }
+      if (list.length) { await DB.set(k, list); await DB.set(`d:${cur.meta.id}:pt:${id}`, list.map(stampOf)); await DB.set(`d:${cur.meta.id}:pi:${id}`, list.map(pidOf)); }
+      else { await DB.del(k); await DB.del(`d:${cur.meta.id}:pt:${id}`); await DB.del(`d:${cur.meta.id}:pi:${id}`); }
       touch(); setSaved("Saved");
     } catch (e) { console.warn("photo save failed", e); saveFailed(e); }
   }
@@ -435,7 +439,7 @@
     return null;
   }
   async function saveText() {
-    try { await DB.set(`d:${cur.meta.id}:text`, cur.text); touch(); setSaved("Saved"); } catch (e) { console.warn("text save failed", e); saveFailed(e); }
+    try { await DB.set(`d:${cur.meta.id}:text`, cur.text); await DB.set(`d:${cur.meta.id}:who`, cur.who); touch(); setSaved("Saved"); } catch (e) { console.warn("text save failed", e); saveFailed(e); }
   }
   function setSaved(t) {
     if (unsaved) return;                          // stays on NOT SAVED until everything is in
@@ -547,10 +551,11 @@
     if (id === "property-address" && cur.text[id]) { cur.meta.name = cur.text[id]; touch(); }
     if (id === "date" || id === "appointment-time-place") { cur.meta.appt = { date: cur.text.date || "", where: cur.text["appointment-time-place"] || "" }; touch(); }
   }
+  const signText = id => { if (me()) cur.who[id] = [me(), Date.now()]; };
   function setText(f, value, undoable = true) {
     if (undoable) pushUndo({ type: "text", id: f.id, pageKey: f.pageKey, prev: cur.text[f.id] });
     if (value) cur.text[f.id] = value; else delete cur.text[f.id];
-    syncMeta(f.id);
+    signText(f.id); syncMeta(f.id);
     redrawText(f.pageKey); saveText();
   }
   function openTextEditor(f) {
@@ -637,7 +642,7 @@
       const b = B[i]; if (a.pageKey === b.pageKey && a.card.y === b.card.y) return;
       const src = cur.strokes[a.pageKey] || [], keep = [];
       src.forEach(st => { if (st.pts && st.pts.length && !moved[st.__m] && inRect(strokeCentre(st), a.card, 2)) {
-        const dy = b.card.y - a.card.y; (moved[b.pageKey] = moved[b.pageKey] || []).push({ pts: st.pts.map(([x, y, pr]) => [x, y + dy, pr]) });
+        const dy = b.card.y - a.card.y; (moved[b.pageKey] = moved[b.pageKey] || []).push({ ...st, pts: st.pts.map(([x, y, pr]) => [x, y + dy, pr]) });
       } else keep.push(st); });
       cur.strokes[a.pageKey] = keep;
     });
@@ -691,7 +696,7 @@
   async function removeLastRoom() {
     const n = cur.rooms, g = roomGeom(cur.layout, n);
     delete cur.text[`room-${n}-name`]; delete cur.text[`room-${n}-notes`]; delete cur.text[`room-${n}-size`];
-    delete cur.photos[`room-${n}`]; await DB.del(`d:${cur.meta.id}:p:room-${n}`); await DB.del(`d:${cur.meta.id}:pt:room-${n}`);
+    delete cur.photos[`room-${n}`]; await DB.del(`d:${cur.meta.id}:p:room-${n}`); await DB.del(`d:${cur.meta.id}:pt:room-${n}`); await DB.del(`d:${cur.meta.id}:pi:room-${n}`);
     cur.strokes[g.pageKey] = (cur.strokes[g.pageKey] || []).filter(st => !inRect(strokeCentre(st), g.card, 2));
     cur.undo = cur.undo.filter(a => (a.pageKey || a.page) !== g.pageKey && a.id !== `room-${n}`);
     moveNotesInk(cur.rooms, cur.rooms - 1); cur.rooms--;
@@ -733,7 +738,7 @@
       e.preventDefault(); try { c.setPointerCapture(e.pointerId); } catch (_) {}
       const pt = toSheet(p, e);
       if (tool === "pen") {
-        const stroke = { pts: [pt] }; cur.strokes[p.key].push(stroke);
+        const stroke = { id: newId(), ...byMe(), t: Date.now(), pts: [pt] }; cur.strokes[p.key].push(stroke);
         cur.drawing = { p, stroke, id: e.pointerId, t0: Date.now() }; drawStroke(p.ctx, stroke, c.width / SHEET_W);
       } else { cur.drawing = { p, erased: [], id: e.pointerId }; eraseAt(p, pt); }
     });
@@ -791,7 +796,7 @@
     else if (a.type === "photos") setPhotos(a.id, a.prev, false);
     else if (a.type === "text") {
       if (a.prev) cur.text[a.id] = a.prev; else delete cur.text[a.id];
-      syncMeta(a.id); redrawText(a.pageKey); saveText(); const m = /^room-(\d+)-name$/.exec(a.id); if (m) renderSlot(`room-${m[1]}`);
+      signText(a.id); syncMeta(a.id); redrawText(a.pageKey); saveText(); const m = /^room-(\d+)-name$/.exec(a.id); if (m) renderSlot(`room-${m[1]}`);
     }
   }
 
@@ -1037,18 +1042,18 @@
     const go = el("button", "big gold", "Make PDF"); body.append(go);
     go.onclick = async () => {
       const name = cleanName($("#fname").value) || def;
-      closeModal(); $("#busy").hidden = false;
+      closeModal(); busy("Making your PDF…");
       try {
         await flushInk();
-        const blob = await buildPdf(); $("#busy").hidden = true;
+        const blob = await buildPdf(); busy(false);
         offerPdf(new File([blob], name.endsWith(".pdf") ? name : name + ".pdf", { type: "application/pdf" }));
-      } catch (e) { console.error(e); $("#busy").hidden = true; toast("Sorry, the PDF didn't work. Try again; your work is still here."); }
+      } catch (e) { console.error(e); busy(false); toast("Sorry, the PDF didn't work. Try again; your work is still here."); }
     };
   }
   function offerPdf(file) {
     const url = URL.createObjectURL(file); window.__lastPdf = file;
     const body = openModal("PDF ready");
-    body.innerHTML = `<p>Tap <b>Share / Save</b>, then <b>Save to Files</b> and pick the SharePoint folder.</p>`;
+    body.innerHTML = linkOn() ? `<p>Email it, print it or save a copy. <b>Save &amp; exit</b> already puts one in SharePoint.</p>` : `<p>Tap <b>Share / Save</b>, then <b>Save to Files</b> and pick the SharePoint folder.</p>`;
     const canShare = navigator.canShare && navigator.canShare({ files: [file] });
     if (canShare) {
       const b = el("button", "big gold", "Share / Save"); body.append(b);
@@ -1061,14 +1066,18 @@
 
   /* ---------------- Save & exit, and the list of consultations ---------------- */
   const fmtDate = t => new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-  async function saveAndExit() {
+  async function saveAndExit(skip) {
     rememberSpot(true); await flushInk();
     if (unsaved && !(await saveAll())) return;    // don't leave a form that isn't saved
-    await saveDocs(); await leaveDoc();
+    const d = cur.meta, filing = linkOn() && !(d.sp && d.sp.copy);
+    if (filing && !hasAddress(d) && skip !== true) { askAddress(no => saveAndExit(no === true)); return; }
+    await makePdfFor(); await saveDocs(); await leaveDoc();
     try { localStorage.removeItem("last-doc"); } catch (e) {}
-    showHome(); toast("Saved. Tap it in your list to open it again.");
+    showHome();
+    if (d.sp && d.sp.clash) askClash(d, newerThere(d));
+    else toast(!filing || !hasAddress(d) ? "Saved. Tap it in your list to open it again." : navigator.onLine === false ? `Saved on ${HERE}. It goes to SharePoint when you're back online.` : "Saved. It's on its way to SharePoint.");
   }
-  function showHome() { document.body.className = "at-home"; const b = $("#brand"); if (b) b.innerHTML = brandHtml(APP_NAME); renderHome(); window.scrollTo({ top: 0 }); }
+  function showHome() { document.body.className = "at-home"; const b = $("#brand"); if (b) b.innerHTML = brandHtml(APP_NAME); renderHome().then(() => { if (linkOn()) refreshRemote(15000).then(sync); }); window.scrollTo({ top: 0 }); }
   async function renderHome() {
     const list = $("#list"); if (!list) return;
     // older entries don't carry the appointment yet: read it from the saved form once
@@ -1094,10 +1103,10 @@
           const lead = docs.find(x => x.id === d.leadId);
           const row = el("div", "frow");
           const open = el("button", "fopen", `<b><span class="tag details">LISTING DETAILS</span>${esc(d.name || "Untitled")}</b>
-            <span class="appt">${lead ? `From the consultation: ${esc(lead.name || "Untitled")}` : "Started on its own"}</span>
-            <small>Last updated ${fmtDate(d.updated)}${d.spot && d.spot.n ? ` · stopped on page ${d.spot.n}` : ""}</small>`);
-          open.onclick = () => openDoc(d);
-          const go = el("button", "fgo", "Open"); go.onclick = () => openDoc(d);
+            <span class="appt">${lead ? `From the consultation: ${esc(lead.name || "Untitled")}` : d.leadId ? "Started from a consultation" : "Started on its own"}</span>
+            <small>Last updated ${fmtDate(d.updated)}${d.spot && d.spot.n ? ` · stopped on page ${d.spot.n}` : ""}</small>${spHtml(d)}`);
+          open.onclick = () => openForm(d);
+          const go = el("button", "fgo", "Open"); go.onclick = () => openForm(d);
           const del = el("button", "fdel", "Delete"); del.onclick = () => confirmDelete(d);
           row.append(open, go, del); list.append(row); continue;
         }
@@ -1109,9 +1118,9 @@
         const row = el("div", "frow");
         const open = el("button", "fopen", `<b>${esc(d.name || "Untitled")}</b>
           <span class="appt">${tag}Appointment: ${when}${where}</span>
-          <small>Last updated ${fmtDate(d.updated)}${stopped}</small>`);
-        open.onclick = () => openDoc(d);
-        const go = el("button", "fgo", "Open"); go.onclick = () => openDoc(d);
+          <small>Last updated ${fmtDate(d.updated)}${stopped}</small>${spHtml(d)}`);
+        open.onclick = () => openForm(d);
+        const go = el("button", "fgo", "Open"); go.onclick = () => openForm(d);
         const has = docs.find(x => x.type === "details" && x.leadId === d.id);
         const det = el("button", "fdet", has ? "Listing<br>Details" : "Start<br>Details");
         det.onclick = () => startDetailsFromLead(d);
@@ -1120,6 +1129,7 @@
       }
     }
     const ver = $("#ver"); if (ver) ver.textContent = "Version " + APP_VERSION;
+    renderRemote(); paintSp();
   }
   const fmtLongDay = iso => { const m = isoDay(iso); return m ? new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString("en-CA", { weekday: "short", month: "short", day: "numeric", year: "numeric" }) : iso; };
   const openForms = showHome;
@@ -1137,7 +1147,7 @@
   const inRect = ([x, y], f, pad) => x >= f.x - pad && x <= f.x + f.w + pad && y >= f.y - pad && y <= f.y + f.h + pad;
   const moveStrokes = (strokes, from, to) => {
     const k = Math.min(to.w / from.w, to.h / from.h, 1);
-    return strokes.map(st => ({ pts: st.pts.map(([x, y, pr]) => [to.x + (x - from.x) * k, to.y + (y - from.y) * k, pr]) }));
+    return strokes.map(st => ({ ...st, pts: st.pts.map(([x, y, pr]) => [to.x + (x - from.x) * k, to.y + (y - from.y) * k, pr]) }));
   };
   // where each box of a consultation sits, for the number of rooms it has (the sections after the rooms flow)
   function leadGeometry(L, rooms) {
@@ -1156,7 +1166,7 @@
     const lText = (await DB.get(`d:${leadId}:text`)) || {}, lInk = inkToMap(await DB.get(`d:${leadId}:ink`));
     const lRooms = L.rooms ? Math.max(0, +(await DB.get(`d:${leadId}:rooms`)) || 0) : 0;
     const G = leadGeometry(L, lRooms);
-    const text = {}, ink = {}, photos = {}, times = {};
+    const text = {}, ink = {}, photos = {}, times = {}, who = {}, lWho = (await DB.get(`d:${leadId}:who`)) || {};
     const fld = (lay, id) => (lay.fields || []).find(f => f.id === id);
     const pushInk = (key, list) => { (ink[key] = ink[key] || []).push(...list); };
     let n = 0;
@@ -1164,7 +1174,7 @@
       if (NO_COPY.has(lf.id)) continue;
       const df = fld(D, ALSO_COPY[lf.id] || lf.id); if (!df || df.kind !== lf.kind) continue;
       let got = false;
-      if (lText[lf.id]) { text[df.id] = lText[lf.id]; got = true; }
+      if (lText[lf.id]) { text[df.id] = lText[lf.id]; if (lWho[lf.id]) who[df.id] = lWho[lf.id]; got = true; }
       const strokes = (lInk[lf.pageKey] || []).filter(st => st.pts && st.pts.length && inRect(strokeCentre(st), lf, 4));
       if (strokes.length) { pushInk(df.pageKey, moveStrokes(strokes, lf, df)); got = true; }
       if (got) n++;
@@ -1199,7 +1209,7 @@
     }
     if (extras.length) text["notes"] = "Other rooms from the consultation:\n" + extras.join("\n");
     if (!text["property-address"] && lead && lead.name && lead.name !== "Untitled") text["property-address"] = lead.name;
-    await DB.set(`d:${detailsId}:text`, text); await DB.set(`d:${detailsId}:ink`, ink);
+    await DB.set(`d:${detailsId}:text`, text); await DB.set(`d:${detailsId}:who`, who); await DB.set(`d:${detailsId}:ink`, ink);
     for (const [slot, list] of Object.entries(photos)) {
       await DB.set(`d:${detailsId}:p:${slot}`, list);
       if ((times[slot] || []).some(Boolean)) await DB.set(`d:${detailsId}:pt:${slot}`, times[slot]);
@@ -1216,7 +1226,8 @@
       const t = type === "details" ? {} : { date: todayIso() }; if (name) t["property-address"] = name;    // the form's name is the address
       await DB.set(`d:${meta.id}:text`, t);
     }
-    docs.push(meta); await saveDocs(); await leaveDoc(); await openDoc(meta);
+    if (linkOn()) meta.sp = { rev: 0 };
+    docs.push(meta); await makePdfFor(); await saveDocs(); await leaveDoc(); await openDoc(meta);
     if (leadId) toast(copied ? `Carried ${copied} answer${copied > 1 ? "s" : ""} over from the Marketing Consultation, rooms and photos included. Check each with the seller.`
                              : "Linked to the Marketing Consultation. Nothing to carry over yet.");
     else if (docs.length > 1) toast(`New ${FORMS[type].title} started. Everything else is saved in your list.`);
@@ -1260,12 +1271,12 @@
   }
   function startDetailsFromLead(lead) {
     const existing = docs.find(d => d.type === "details" && d.leadId === lead.id);
-    if (existing) { openDoc(existing); toast("Opened the Listing Details already started for this property."); return; }
+    if (existing) { openForm(existing); toast("Opened the Listing Details already started for this property."); return; }
     createDoc("details", lead.name, lead.id);
   }
   function confirmDelete(d) {
     const body = openModal(`Delete "${d.name}"?`);
-    body.innerHTML = `<p>This removes this ${esc(FORMS[d.type] ? FORMS[d.type].title : "form")} and its photos from this iPad. It can't be undone. Save the PDF first if you need it.</p>`;
+    body.innerHTML = `<p>This removes this ${esc(FORMS[d.type] ? FORMS[d.type].title : "form")} and its photos from ${HERE}. ${d.sp && d.sp.rev ? `The copy in SharePoint stays${linkOn() && dirty(d) ? ", but your latest changes haven't gone there yet" : ""}.` : "It can't be undone. Save the PDF first if you need it."}</p>`;
     const b = el("button", "big danger", "Delete"); body.append(b);
     const back = el("button", "big light", "Keep it"); back.onclick = closeModal; body.append(back);
     b.onclick = async () => {
@@ -1290,11 +1301,374 @@
     });
   }
 
+  /* ---------------- SharePoint: each form is filed by the relay; no Microsoft sign-in on the device ---------------- */
+  // The device makes its own key the first time and only ever shows the key's fingerprint (the "setup code").
+  // Until a device is connected nothing here runs, and the app works exactly as before.
+  const RELAY = (location.hostname === "localhost" && localStorage.getItem("test-relay")) || "https://stg-forms-relay.dawn-bread-2685.workers.dev/v1";
+  const PEOPLE = ["Sue", "Kinnaly", "Neemie", "Meliza", "Harry"];
+  const HERE = /iPhone/.test(navigator.userAgent) ? "this iPhone" : /iPad/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) ? "this iPad" : "this computer";
+  let link = null;                                 // { key, me, device, on }
+  const linkOn = () => !!(link && link.on);
+  const me = () => (link && link.me) || "";
+  const byMe = () => (me() ? { by: me() } : {});
+  let remote = null, remoteAt = 0;                 // what is in SharePoint, as last seen
+  let syncing = false, sendingId = null, trouble = null, retrySync = null;
+
+  class RelayError extends Error { constructor(code, message, info) { super(message); this.code = code; this.info = info || {}; } }
+  async function relay(method, path, { body, meta, ms = 30000, as = "json" } = {}) {
+    const ac = new AbortController(), t = setTimeout(() => ac.abort(), ms), offline = () => new RelayError("offline", "No connection right now.");
+    try {
+      let r;
+      try { r = await fetch(RELAY + path, { method, body, signal: ac.signal, cache: "no-store", headers: { Authorization: "Bearer " + link.key, ...(meta && { "X-Meta": encodeURIComponent(JSON.stringify(meta)) }) } }); }
+      catch (e) { throw offline(); }
+      if (!r.ok) { let j = {}; try { j = await r.json(); } catch (e) {} throw new RelayError(j.error || "relay", j.message || "SharePoint didn't answer.", j); }
+      try { return as === "blob" ? await r.blob() : await r.json(); } catch (e) { throw offline(); }
+    } finally { clearTimeout(t); }
+  }
+
+  /* ----- what is sent: answers, writing and photos, each with who and when ----- */
+  const PID = new WeakMap();                       // photo -> { id, by }
+  const pidOf = b => { if (!PID.has(b)) PID.set(b, { id: newId(), ...byMe() }); return PID.get(b); };
+  // sections that move when rooms are added: writing is stored relative to its section, so it lands right on any device
+  function movable(L, rooms) {
+    if (!L.rooms) return [];
+    const R = L.rooms, at = flow(L, rooms);
+    return [...range(rooms).map(n => ({ sec: `room-${n}`, pageKey: at.pos[n].pageKey, r: { x: R.x, y: at.pos[n].y, w: R.w, h: R.h } })),
+            ...blocksGeom(L, rooms).map(b => ({ sec: `block-${b.id}`, pageKey: b.pageKey, r: b.card }))];
+  }
+  const r1 = v => Math.round(v * 10) / 10, r2 = v => Math.round(v * 100) / 100;
+  function inkOut(L, rooms, ink) {
+    const secs = movable(L, rooms), out = [];
+    for (const [key, list] of Object.entries(ink)) for (const st of list) {
+      if (!st.pts || !st.pts.length) continue;
+      const c = strokeCentre(st), s = secs.find(q => q.pageKey === key && inRect(c, q.r, 2)), dy = s ? s.r.y : 0;
+      out.push({ id: st.id, by: st.by, t: st.t, at: s ? s.sec : key, p: st.pts.map(([x, y, p]) => [r1(x), r1(y - dy), r2(p == null ? 0.5 : p)]) });
+    }
+    return out;
+  }
+  function inkIn(L, rooms, list) {
+    const secs = movable(L, rooms), out = {};
+    for (const s of list || []) {
+      const q = secs.find(x => x.sec === s.at), dy = q ? q.r.y : 0, key = q ? q.pageKey : s.at;
+      const st = { pts: s.p.map(([x, y, p]) => [x, y + dy, p]) }; for (const k of ["id", "by", "t"]) if (s[k]) st[k] = s[k];
+      (out[key] = out[key] || []).push(st);
+    }
+    return out;
+  }
+  function stampInk(ink) { let n = 0; for (const l of Object.values(ink)) for (const st of l) if (!st.id) { st.id = newId(); n++; } return n; }
+  const spId = d => (d.sp && d.sp.id) || d.id;
+  const hasAddress = d => !!d.name && d.name !== "Untitled" && !/^Consultation \(started/.test(d.name);
+  const dirty = d => !!d.sp && (d.updated > (d.sp.sent || 0) || !!d.sp.more);
+  const wants = d => linkOn() && !!d.sp && !d.sp.off && !d.sp.copy;
+
+  async function pack(d) {
+    const id = d.id, L = await getLayout(d.type), get = k => DB.get(`d:${id}:${k}`);
+    const text = (await get("text")) || {}, who = (await get("who")) || {}, ink = inkToMap(await get("ink")), rooms = L.rooms ? Math.max(0, +(await get("rooms")) || 0) : 0;
+    if (stampInk(ink) && !(cur && cur.meta === d)) await DB.set(`d:${id}:ink`, ink);
+    const photos = {}, files = [], pre = `d:${id}:p:`;
+    for (const k of (await DB.keys()).filter(k => String(k).startsWith(pre))) {
+      const slot = String(k).slice(pre.length), list = asList(await DB.get(k)), t = (await get(`pt:${slot}`)) || []; let pi = (await get(`pi:${slot}`)) || [];
+      if (pi.length !== list.length) { pi = list.map((_, i) => pi[i] || { id: newId() }); await DB.set(`d:${id}:pi:${slot}`, pi); }
+      photos[slot] = list.map((b, i) => ({ ...pi[i], t: t[i] || null })); list.forEach((b, i) => files.push({ id: pi[i].id, blob: b }));
+    }
+    for (const [slot, list] of Object.entries((await get("pm")) || {})) photos[slot] = [...(photos[slot] || []), ...list];   // photos that never arrived here: keep them listed
+    const lead = d.leadId && docs.find(x => x.id === d.leadId);
+    return { files, form: { v: 1, id: spId(d), type: d.type, lv: d.lv || 0, name: d.name, lead: lead ? spId(lead) : d.leadId || null, created: d.created, updated: d.updated, appt: d.appt || null,
+      app: APP_VERSION, by: me(), rooms, text, who, ink: inkOut(L, rooms, ink), photos } };
+  }
+
+  // One form up to SharePoint. Everything it does is remembered as it goes, so a dropped connection carries on where it stopped.
+  async function push(d, again) {
+    const sp = d.sp, L = await getLayout(d.type);
+    if ((d.lv || 0) < (L.layoutVersion || 0)) { sp.why = "open"; return; }
+    if (!hasAddress(d)) { sp.why = "address"; return; }
+    if (d.id === "earlier" && !sp.id) sp.id = "earlier" + newId();         // the same id exists on every early device
+    delete sp.why; sp.photos = sp.photos || [];
+    const sent = d.updated, { form, files } = await pack(d), at = `/forms/${spId(d)}`;
+    const sendPhotos = async () => {
+      for (const f of files) {
+        if (sp.photos.includes(f.id)) continue;
+        await relay("PUT", `${at}/photos/${f.id}`, { body: await f.blob.arrayBuffer(), ms: 90000 }); sp.photos.push(f.id); await saveDocs();
+      }
+    };
+    try {
+      if (sent > (sp.sent || 0)) {
+        sp.save = sp.save || newId(); await saveDocs();
+        if (sp.rev) await sendPhotos();                                     // photos first, so the new copy never points at a missing one
+        form.rev = (sp.rev || 0) + 1; form.save = sp.save;
+        const r = await relay("PUT", at, { body: JSON.stringify(form), ms: 60000, meta: { type: d.type, address: d.name, by: me(), base: sp.rev || 0, save: sp.save, appt: d.appt, lead: form.lead } });
+        if (r.fresh) sp.photos = [];
+        Object.assign(sp, { rev: r.rev, sent, at: Date.now(), by: me(), url: r.folder, save: null, more: true }); await saveDocs();
+      }
+      await sendPhotos();
+      const pdf = await DB.get(`d:${d.id}:pdf`);
+      if (pdf) { await relay("PUT", `${at}/pdf`, { body: await pdf.arrayBuffer(), ms: 120000 }); await DB.del(`d:${d.id}:pdf`); }
+      sp.more = false; await saveDocs();
+    } catch (e) {
+      // not in the list any more (someone cleared it): nothing newer exists there, so file it again
+      if (!again && (e.code === "no-form" || (e.code === "newer" && !e.info.rev && sp.rev))) { Object.assign(sp, { rev: 0, sent: 0, photos: [] }); return push(d, true); }
+      throw e;
+    }
+  }
+  const idleFor = d => (d.sp && d.sp.rev ? 30000 : 180000);                 // the open form is sent once she pauses
+  const ready = d => wants(d) && dirty(d) && !d.sp.clash && !(cur && cur.meta === d && (cur.drawing || Date.now() - d.updated < idleFor(d)));
+  async function sync() {
+    if (!linkOn() || syncing || !docsLoaded) return;
+    syncing = true; clearTimeout(retrySync); let bad = null;
+    try {
+      for (const d of docs.slice()) {
+        if (!docs.includes(d) || !ready(d)) continue;
+        sendingId = d.id; paintSp();
+        try { await push(d); }
+        catch (e) {
+          if (e.code === "newer") { d.sp.clash = { by: e.info.by, rev: e.info.rev }; if (cur && cur.meta === d) toast(`${e.info.by || "Someone"} also saved this form. Keep going; you'll be asked about it after Save & exit.`); }
+          else if (e.code === "no-address") d.sp.why = "address";
+          else { console.warn("SharePoint", e.code || e, e.message); bad = e; if (["offline", "device-off", "microsoft-login", "no-access"].includes(e.code)) break; }
+        }
+        await saveDocs();
+      }
+    } finally { syncing = false; sendingId = null; }
+    trouble = bad ? { code: bad.code || "error", message: bad.message } : null;
+    if (bad) retrySync = setTimeout(sync, 45000);
+    paintSp();
+    if (!bad && docs.some(ready)) return sync();
+  }
+  async function refreshRemote(ms) {
+    if (!linkOn()) return false;
+    try { remote = (await relay("GET", "/forms", { ms })).forms; remoteAt = Date.now(); if (trouble && trouble.code === "offline") trouble = null; renderRemote(); paintSp(); return true; }
+    catch (e) { if (e.code !== "offline" || !trouble) trouble = { code: e.code, message: e.message }; paintSp(); return false; }
+  }
+  const remoteOf = d => (remote || []).find(r => r.id === spId(d));
+  const newerThere = d => { const r = d.sp && d.sp.rev && remoteOf(d); return r && r.rev > d.sp.rev ? r : null; };
+
+  /* ----- what comes back ----- */
+  async function pull(r, d) {                       // d = the copy on this device, if there is one
+    let form;
+    for (let i = 0; ; i++) {                        // the list can be a moment ahead of the file: wait for the version it names
+      try { form = await relay("GET", `/forms/${r.id}`, { ms: 60000 }); if ((form.rev || 0) >= r.rev || i >= 2) break; } catch (e) { if (e.code !== "not-yet" || i >= 2) throw e; }
+      await new Promise(z => setTimeout(z, 1200));
+    }
+    const L = await getLayout(form.type);
+    if ((form.lv || 0) > Math.max(6, L.layoutVersion || 0) || form.v > 1) throw new RelayError("old-app", "This form was saved with a newer version of the app. Update the app here first.");
+    const here = {}, m = d || { id: r.id, type: form.type, created: form.created, spot: null };
+    if (d) for (const k of (await DB.keys()).filter(k => String(k).startsWith(`d:${d.id}:p:`))) {
+      const slot = String(k).slice(`d:${d.id}:p:`.length), list = asList(await DB.get(k)), pi = (await DB.get(`d:${d.id}:pi:${slot}`)) || []; list.forEach((b, i) => { if (pi[i]) here[pi[i].id] = b; });
+    }
+    const put = {}, miss = {}, got = [];
+    for (const [slot, list] of Object.entries(form.photos || {})) {
+      const ok = [];
+      for (const p of list) {
+        let b = here[p.id];
+        if (!b) try { b = new Blob([await relay("GET", `/forms/${r.id}/photos/${p.id}`, { as: "blob", ms: 90000 })], { type: "image/jpeg" }); } catch (e) { if (e.code !== "no-photo") throw e; (miss[slot] = miss[slot] || []).push(p); continue; }
+        ok.push([b, p]); got.push(p.id);
+      }
+      if (ok.length) { put[`p:${slot}`] = ok.map(x => x[0]); put[`pt:${slot}`] = ok.map(x => x[1].t || null); put[`pi:${slot}`] = ok.map(([, p]) => ({ id: p.id, ...(p.by && { by: p.by }) })); }
+    }
+    Object.assign(put, { text: form.text || {}, who: form.who || {}, ink: inkIn(L, form.rooms || 0, form.ink), rooms: form.rooms || 0 }); if (Object.keys(miss).length) put.pm = miss;
+    const old = (await DB.keys()).filter(k => String(k).startsWith(`d:${m.id}:`));
+    await DB.tx("readwrite", s => { old.forEach(k => s.delete(k)); for (const [k, v] of Object.entries(put)) s.put(v, `d:${m.id}:${k}`); });
+    const lead = form.lead && docs.find(x => spId(x) === form.lead);
+    Object.assign(m, { name: form.name, updated: form.updated, appt: form.appt || undefined, lv: form.lv, leadId: lead ? lead.id : form.lead || null });
+    m.sp = { id: r.id, rev: form.rev, sent: form.updated, pdfOf: form.updated, at: Date.parse(r.updated) || Date.now(), by: form.by || r.by, url: r.webUrl, photos: got };
+    if (!docs.includes(m)) docs.push(m);
+    await saveDocs(); return { d: m, waiting: Object.values(miss).flat().length };
+  }
+  async function openRemote(r) {
+    busy("Getting it from SharePoint…");
+    try { const { d, waiting } = await pull(r); busy(false); await openDoc(d); if (waiting) toast(`${waiting} photo${waiting > 1 ? "s are" : " is"} still on the way from the other device.`); }
+    catch (e) { busy(false); toast(e.code === "offline" ? "No connection right now. Try again in a moment." : e.message); if (e.code === "deleted") refreshRemote(8000); }
+  }
+  // Opening a form: if someone else saved it since, bring that in first. Never holds her up when the signal is weak.
+  async function openForm(d) {
+    if (wants(d) && d.sp.rev && navigator.onLine !== false) {
+      if (Date.now() - remoteAt > 20000) await refreshRemote(2500);
+      const r = newerThere(d);
+      if (d.sp.clash || (r && dirty(d))) return askClash(d, r);
+      if (r) {
+        busy(`Getting ${r.by || "the latest"}${r.by ? "'s" : ""} changes…`);
+        try { await pull(r, d); } catch (e) { toast(e.code === "offline" ? `No connection. This is the copy on ${HERE}.` : e.message); }
+        busy(false);
+      }
+    }
+    return openDoc(d);
+  }
+  // the app comes back to the front with a form open: if nothing was changed here, show the newer copy
+  async function freshenOpen() {
+    const c = cur; if (!c || !wants(c.meta) || dirty(c.meta) || !$("#sheet").hidden) return;
+    const r = newerThere(c.meta); if (!r) return;
+    try { const u = c.meta.updated; if (saveTimer || c.drawing) return; busy(`Getting ${r.by || "the latest"}'s changes…`); await pull(r, c.meta); if (cur === c && u <= c.meta.updated) { const m = c.meta; await leaveDoc(); await openDoc(m); toast(`Updated with ${r.by || "the latest"}'s changes.`); } }
+    catch (e) {} finally { busy(false); }
+  }
+  function askClash(d, r) {
+    const who = (r && r.by) || (d.sp.clash && d.sp.clash.by) || "Someone";
+    const body = openModal(`${who} also changed this form`);
+    body.innerHTML = `<p><b>${esc(d.name)}</b><br>${esc(who)} saved it to SharePoint while you had changes of your own. Nothing is lost. Which one should the team see?</p>`;
+    const go = async fn => { closeModal(); busy("One moment…"); try { if (!(await refreshRemote(15000))) throw new RelayError("offline", ""); const now = remoteOf(d); if (!now) throw new RelayError("gone", "That form is no longer in SharePoint."); await fn(now); } catch (e) { busy(false); toast(e.code === "offline" ? "This needs a connection. Try again in a moment." : e.message); } };
+    const a = el("button", "big gold", `Open ${esc(who)}'s version`); body.append(a);
+    body.append(el("p", "tip", `Yours stays on ${HERE} as a separate copy, so you can check it against theirs.`));
+    a.onclick = () => go(async now => { const c = await copyDoc(d); delete d.sp.clash; await pull(now, d); busy(false); await openDoc(d); toast(`This is ${who}'s version. Yours is in the list as "${c.name}".`); });
+    const b = el("button", "big light", "Use mine instead"); body.append(b);
+    body.append(el("p", "tip", "Yours replaces theirs. SharePoint keeps the earlier version in its history."));
+    b.onclick = () => go(async now => { delete d.sp.clash; d.sp.rev = now.rev; d.sp.save = null; d.sp.sent = 0; await saveDocs(); busy(false); renderHome(); sync(); });
+    const c = el("button", "big light", "Decide later"); c.onclick = closeModal; body.append(c); ownExit();
+  }
+  async function copyDoc(d) {
+    const id = newId(), pre = `d:${d.id}:`, c = { ...d, id, name: `${d.name} (my copy)`, sp: { copy: true } };
+    for (const k of (await DB.keys()).filter(k => String(k).startsWith(pre) && !String(k).endsWith(":pdf"))) await DB.set(`d:${id}:${String(k).slice(pre.length)}`, await DB.get(k));
+    docs.push(c); await saveDocs(); return c;
+  }
+
+  /* ----- leaving a form: the PDF the team reads is made here ----- */
+  async function makePdfFor() {
+    const d = cur && cur.meta; if (!d || !linkOn() || (d.sp && d.sp.copy)) return;
+    d.sp = d.sp || { rev: 0 }; delete d.sp.off;
+    if (!hasAddress(d) || (!dirty(d) && d.sp.pdfOf === d.updated)) return;
+    busy("Saving…");
+    try { const blob = await buildPdf(); await DB.set(`d:${d.id}:pdf`, blob); d.sp.pdfOf = d.updated; d.sp.more = true; } catch (e) { console.warn("pdf for SharePoint", e); }
+    busy(false);
+  }
+  function askAddress(then) {
+    const body = openModal("What's the address?");
+    body.innerHTML = `<p>It names the property's folder in SharePoint.</p><input type="text" id="pname" placeholder="e.g. 12 Bur Oak Ave, Markham" autocomplete="off">`;
+    const ok = el("button", "big gold", "Save"); body.append(ok);
+    ok.onclick = async () => {
+      const v = $("#pname").value.trim(); if (!v) { $("#pname").focus(); return; }
+      closeModal(); if (!cur) return;
+      const f = allFields().find(x => x.id === "property-address"), written = f && (cur.strokes[f.pageKey] || []).some(st => st.pts && inRect(strokeCentre(st), f, 4));
+      if (f && !written) setText(f, v, false); else { cur.meta.name = v; touch(); redrawText("f0"); }      // don't type over her handwriting
+      then();
+    };
+    const no = el("button", "big light", `Not now: keep it on ${HERE}`); no.onclick = () => { closeModal(); then(true); }; body.append(no);
+    setTimeout(() => { try { $("#pname").focus(); } catch (e) {} }, 50);
+  }
+
+  /* ----- on the start screen ----- */
+  const clock = t => { const d = new Date(t), same = d.toDateString() === new Date().toDateString(); return d.toLocaleString([], same ? { hour: "numeric", minute: "2-digit" } : { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }); };
+  function spState(d) {
+    if (!linkOn()) return null;
+    const sp = d.sp; if (sp && sp.copy) return ["idle", `Your copy. Only on ${HERE}`];
+    if (!sp || sp.off) return ["idle", `Only on ${HERE}`];
+    const n = newerThere(d);
+    if (sp.clash || (n && dirty(d))) return ["warn", `${(sp.clash && sp.clash.by) || (n && n.by) || "Someone"} also changed this. Tap Open to choose`];
+    if (sendingId === d.id) return ["busy", "Sending to SharePoint…"];
+    if (sp.why === "address") return ["warn", "Needs the address to go to SharePoint"];
+    if (sp.why === "open") return ["warn", "Open it once to send it to SharePoint"];
+    if (dirty(d)) return ["wait", "Waiting to go to SharePoint"];
+    if (n) return ["new", `Newer version from ${n.by || "the team"}`];
+    return ["ok", `In SharePoint${sp.at ? ` · ${clock(sp.at)}` : ""}${sp.by ? ` · ${sp.by}` : ""}`];
+  }
+  const spHtml = d => `<span class="sp" data-sp="${esc(d.id)}" hidden></span>`;
+  function paintSp() {
+    document.querySelectorAll(".sp[data-sp]").forEach(s => { const d = docs.find(x => x.id === s.dataset.sp), st = d && spState(d); s.hidden = !st; if (st) { s.className = "sp " + st[0]; s.textContent = st[1]; } });
+    const bar = $("#spbar"); if (!bar) return;
+    bar.hidden = !linkOn(); const foot = $("#spfoot"); foot.hidden = linkOn(); if (!linkOn()) return;
+    const wait = docs.filter(d => wants(d) && dirty(d) && !d.sp.clash && d.sp.why == null).length, off = docs.filter(d => !d.sp || d.sp.off).length;
+    const T = { offline: "No connection", "device-off": `SharePoint is switched off for ${HERE}. Ask Harry`, "microsoft-login": "SharePoint's sign-in has expired. Tell Harry", "no-access": "SharePoint isn't letting the app in. Tell Harry" };
+    let cls = "ok", msg = "SharePoint: up to date";
+    if (syncing) { cls = "busy"; msg = `Sending to SharePoint…${wait > 1 ? ` ${wait} forms` : ""}`; }
+    else if (trouble) { cls = trouble.code === "offline" ? "wait" : "warn"; msg = (T[trouble.code] || trouble.message) + (wait ? `. ${wait} form${wait > 1 ? "s" : ""} waiting, safe on ${HERE}` : ""); }
+    else if (wait) { cls = "wait"; msg = `${wait} form${wait > 1 ? "s" : ""} waiting to go to SharePoint`; }
+    else if (!navigator.onLine) { cls = "wait"; msg = "No connection"; }
+    bar.className = "spbar " + cls; $("#spmsg").textContent = msg;
+    const more = $("#spmore"); more.hidden = !(off || (wait && !syncing)); more.textContent = wait && !syncing ? "Send now" : `${off} only on ${HERE}: send`;
+    more.onclick = () => (wait && !syncing ? sync() : chooseToSend());
+    $("#spme").textContent = me();
+  }
+  let showAllRemote = false;
+  function renderRemote() {
+    const box = $("#remote"); if (!box) return; box.innerHTML = ""; if (!linkOn() || !remote) return;
+    const mine = new Set(docs.map(spId)), list = remote.filter(r => !mine.has(r.id)).sort((a, b) => String(b.updated).localeCompare(String(a.updated))); if (!list.length) return;
+    box.append(el("h3", "group", `Also in SharePoint <span>${list.length}</span>`));
+    for (const r of showAllRemote ? list : list.slice(0, 8)) {
+      const row = el("div", "frow"), day = r.appt && isoDay(r.appt.date) ? ` · Appointment ${esc(fmtLongDay(r.appt.date))}` : "";
+      const open = el("button", "fopen", `<b>${r.type === "details" ? '<span class="tag details">LISTING DETAILS</span>' : ""}${esc(r.address)}</b><small>Saved by ${esc(r.by)} · ${clock(Date.parse(r.updated))}${day}</small>`);
+      const go = el("button", "fgo", "Open"); open.onclick = go.onclick = () => openRemote(r); row.append(open, go); box.append(row);
+    }
+    if (!showAllRemote && list.length > 8) { const b = el("button", "big light", `Show all ${list.length}`); b.onclick = () => { showAllRemote = true; renderRemote(); }; box.append(b); }
+  }
+
+  /* ----- connecting a device ----- */
+  const fingerprint = async k => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(k)))].map(b => b.toString(16).padStart(2, "0")).join("");
+  function pickName(title, tip, then) {
+    const body = openModal(title); if (tip) body.append(el("p", "", tip));
+    const grid = el("div", "roomgrid"); body.append(grid);
+    for (const p of PEOPLE) { const b = el("button", "rchoice" + (me() === p ? " sel" : ""), esc(p)); b.onclick = () => then(p); grid.append(b); }
+    body.append(el("div", "lbl2", "Someone else"));
+    const inp = el("input"); inp.type = "text"; inp.id = "whoelse"; inp.placeholder = "First name"; inp.autocomplete = "off"; if (me() && !PEOPLE.includes(me())) inp.value = me(); body.append(inp);
+    const ok = el("button", "big gold", "Use this name"); ok.onclick = () => { const v = inp.value.replace(/[^\p{L}\p{N} .'-]/gu, "").trim().slice(0, 30); if (v) then(v); else inp.focus(); }; body.append(ok);
+  }
+  function setUp() {
+    if (link && link.key && !link.on) return showCode();
+    pickName(`Who uses ${HERE}?`, "Each change is saved with this name, so the team can see who wrote what.", async name => {
+      const raw = crypto.getRandomValues(new Uint8Array(32)), key = btoa(String.fromCharCode(...raw)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      link = { key, me: name, device: `${name}'s ${HERE.replace("this ", "")}`, on: false }; await DB.set("link", link); showCode();
+    });
+  }
+  async function showCode() {
+    const code = `${link.device}: ${await fingerprint(link.key)}`, body = openModal("Setup code");
+    body.innerHTML = `<p>Harry adds this code once, then this is done for good. It isn't a password, so it's safe to send.</p>`;
+    const ta = el("textarea", "code"); ta.readOnly = true; ta.rows = 3; ta.value = code; body.append(ta);
+    const row = el("div", "daterow"); body.append(row);
+    const cp = el("button", "big light", "Copy"); cp.onclick = async () => { try { await navigator.clipboard.writeText(code); cp.textContent = "Copied ✓"; } catch (e) { ta.focus(); ta.select(); } }; row.append(cp);
+    const sh = el("button", "big light", "Send"); sh.onclick = async () => { try { await navigator.share({ text: code }); } catch (e) {} }; if (navigator.share) row.append(sh);
+    const out = el("p", "tip", "After Harry has added it, tap Connect."); const go = el("button", "big gold", "Connect"); body.append(go, out);
+    go.onclick = async () => {
+      go.disabled = true; out.textContent = "Checking…";
+      try { await relay("GET", "/ping", { ms: 20000 }); }
+      catch (e) { go.disabled = false; out.textContent = e.code === "device-off" ? "Not added yet. Send Harry the code, then try again." : e.code === "offline" ? "No connection. Try again in a moment." : e.message; return; }
+      link.on = true; await DB.set("link", link); trouble = null;
+      for (const d of docs) if (!d.sp) d.sp = { off: true };
+      await saveDocs(); closeModal(); renderHome(); await refreshRemote(8000);
+      if (docs.some(d => d.sp && d.sp.off)) chooseToSend(true); else toast("Connected. Save & exit now files each form in SharePoint.");
+    };
+  }
+  const ownExit = () => { $("#sheet .card > [data-close]").hidden = true; };      // the box has its own way out
+  function chooseToSend(first) {
+    const list = docs.filter(d => !d.sp || d.sp.off).sort((a, b) => b.updated - a.updated); if (!list.length) return;
+    const body = openModal(first ? "Connected ✓" : "Send to SharePoint");
+    body.append(el("p", "", `${first ? "From now on, Save & exit files each form in SharePoint. " : ""}Which of the forms already on ${HERE} should go too? Leave out any tests.`));
+    const box = el("div", "stack sendlist"), pick = new Set(list.filter(hasAddress)); body.append(box);
+    const go = el("button", "big gold"), label = () => { go.textContent = pick.size ? `Send ${pick.size} form${pick.size > 1 ? "s" : ""}` : "Send"; go.disabled = !pick.size; };
+    for (const d of list) {
+      const can = hasAddress(d), b = el("button", "choice" + (can ? " sel" : ""), `${esc(d.name || "Untitled")}<small>${esc(FORMS[d.type].title)} · ${fmtDate(d.updated)}${can ? "" : " · open it and add the address first"}</small>`);
+      b.disabled = !can; b.onclick = () => { if (pick.has(d)) pick.delete(d); else pick.add(d); b.classList.toggle("sel", pick.has(d)); label(); }; box.append(b);
+    }
+    label(); body.append(go);
+    go.onclick = async () => { closeModal(); await sendExisting([...pick]); };
+    const no = el("button", "big light", "Not now"); no.onclick = closeModal; body.append(no); ownExit();
+  }
+  async function sendExisting(list) {                // each one needs its PDF, so it is opened and closed behind the notice
+    let n = 0;
+    for (const d of list) {
+      n++; busy(`Getting form ${n} of ${list.length} ready…`);
+      try { await openDoc(d); if (!cur || cur.meta !== d) continue; d.sp = { rev: 0 }; await makePdfFor(); busy(`Getting form ${n} of ${list.length} ready…`); await leaveDoc(); } catch (e) { console.warn("not ready", e); }
+    }
+    try { localStorage.removeItem("last-doc"); } catch (e) {}
+    await saveDocs(); busy(false); showHome();
+  }
+  function linkMenu() {
+    const body = openModal(`${me()} on ${HERE}`);
+    body.append(el("p", "", `Forms saved on ${HERE} go to SharePoint under this name.`));
+    const a = el("button", "big light", "Change the name"); a.onclick = () => pickName(`Who's using ${HERE}?`, "", async v => { link.me = v; await DB.set("link", link); closeModal(); paintSp(); toast(`Changes are now saved as ${v}.`); }); body.append(a);
+    const b = el("button", "big light", "Show the setup code"); b.onclick = showCode; body.append(b);
+    const c = el("button", "big danger", `Disconnect ${HERE}`); body.append(c);
+    c.onclick = async () => { if (!c.dataset.armed) { c.dataset.armed = "1"; c.textContent = `Tap again. Forms stay on ${HERE}`; return; } link = null; remote = null; await DB.del("link"); closeModal(); renderHome(); toast("Disconnected. Nothing was deleted."); };
+  }
+  function busy(t) { const b = $("#busy"); b.hidden = !t; b.querySelector("p").textContent = t || "Making your PDF…"; }
+  async function startSharePoint() {
+    try { link = (await DB.get("link")) || null; } catch (e) { link = null; }
+    const wake = async () => { if (!linkOn() || document.hidden) return; if (await refreshRemote(15000)) freshenOpen(); sync(); };
+    window.addEventListener("online", wake); window.addEventListener("offline", paintSp);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) wake(); });
+    setInterval(() => { if (linkOn() && !document.hidden && docs.some(ready)) sync(); }, 20000);
+    return wake;
+  }
+
   /* ---------------- modal / toast ---------------- */
   let onModalClose = null;
   function openModal(title) {
     if (onModalClose) { onModalClose(); onModalClose = null; }
-    $("#sheetTitle").textContent = title; const body = $("#sheetBody"); body.innerHTML = ""; $("#sheet").hidden = false; return body;
+    $("#sheetTitle").textContent = title; const body = $("#sheetBody"); body.innerHTML = ""; $("#sheet").hidden = false; $("#sheet .card > [data-close]").hidden = false; return body;
   }
   function closeModal() {
     try { const a = document.activeElement; if (a && a !== document.body && a.blur) a.blur(); } catch (e) {}
@@ -1307,6 +1681,10 @@
   /* ---------------- updates ---------------- */
   // What's new, shown once the first time each version opens. Newest first; keep it short and in Sue's words.
   const WHATS_NEW = [
+    ["4.3 · Dec 31, 2026", [
+      "Forms can now file themselves in SharePoint, with no Microsoft sign-in. Harry connects each iPad once.",
+      "Once connected: Save & exit makes the property's folder and saves the form, photos and PDF there. No signal? It waits, then sends itself.",
+    ]],
     ["4.2 · Dec 30, 2026", [
       "Safer saving: if something can't be saved, the top bar says NOT SAVED and the app keeps trying.",
       "Opens right away with weak signal. It no longer waits for the internet.",
@@ -1417,7 +1795,8 @@
     $("#tEraser").onclick = () => setTool("eraser");
     $("#tUndo").onclick = undo;
     $("#bSave").onclick = openSaveDialog;
-    $("#bExit").onclick = saveAndExit;
+    $("#bExit").onclick = () => saveAndExit();
+    $("#spset").onclick = setUp; $("#spme").onclick = linkMenu;
     $("#homeNew").onclick = newSheet;
     $("#homeDetails").onclick = newDetails;
     $("#bNew").onclick = chooseNew;
@@ -1450,12 +1829,13 @@
       body.innerHTML = "<p>Your forms are still on this device. Nothing was changed. This can happen when the iPad has been asleep.</p>";
       const b = el("button", "big gold", "Try again"); b.onclick = () => location.reload(); body.append(b); return;
     }
+    const wake = await startSharePoint();
     try { await adoptEarlierSheet(); } catch (e) { console.warn("earlier sheet not moved", e); }
     try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
     // didn't Save & exit last time: straight back to that consultation and spot; otherwise the list
     let last = null; try { last = localStorage.getItem("last-doc"); } catch (e) {}
     const start = docs.find(d => d.id === last);
-    if (start) await openDoc(start); else showHome();
+    if (start) { await openDoc(start); wake(); } else showHome();
     showWhatsNew();
     if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
       // A home-screen app resumes instead of reloading, so check for an update each time it comes back to the front.
@@ -1470,6 +1850,9 @@
     }
   }
 
-  window.__app = { get cur() { return cur; }, get docs() { return docs; }, buildPdf, DB, showUpdateBar, openForms, saveAndExit };   // test hooks (used by the browser tests)
+  window.__app = { get cur() { return cur; }, get docs() { return docs; }, buildPdf, DB, showUpdateBar, openForms, saveAndExit, sync, pack, push, pull, refreshRemote, setUp, get link() { return link; }, get remote() { return remote; }, dirty, inkOut, inkIn,
+    test: { set: async (id, v) => { setText(allFields().find(f => f.id === id), v); await new Promise(r => setTimeout(r, 150)); }, photo: async (slot, b) => { TAKEN.set(b, Date.now()); addPhoto(slot, b); await new Promise(r => setTimeout(r, 200)); },
+      addRoom: async name => { await addRoom(); closeModal(); setRoomName(cur.rooms, name); }, block: id => { const b = blocksGeom(cur.layout, cur.rooms).find(x => x.id === id); return { pageKey: b.pageKey, y: b.card.y }; },
+      open: name => openDoc(docs.find(d => d.name === name)), openForm: name => openForm(docs.find(d => d.name === name)), create: createDoc } };   // test hooks (used by the browser tests)
   init();
 })();
