@@ -179,3 +179,6 @@ body.at-home .edit-only, body.editing .home-only { display: none !important; }
 .choice { text-align: left; height: auto; min-height: 52px; padding: 10px 14px; border-radius: 12px; border: 1.5px solid var(--line); background: #fff; font-size: 16px; color: var(--navy); }
 .choice.sel { border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold) inset; }
 .choice small { display: block; color: var(--muted); font-size: 12.5px; }
+
+/* 4.2 */
+.saved.bad { background: #A12A2A; color: #fff; opacity: 1; font-weight: 700; padding: 5px 10px; border-radius: 8px; }

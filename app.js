@@ -3,7 +3,8 @@
    box types or dictates, ticks a box, or opens a pick list. Several photos per room. Every property is kept
    (Forms). Works offline. Exports PDF. Engine shared with STG Field Notes. */
 (() => {
-  const APP_VERSION = "4.1 · Dec 30, 2026";
+  const APP_VERSION = "4.2 · Dec 30, 2026";
+  const BUILD = "stg-forms-4.2-2026-12-30";          // same as VERSION in sw.js
   const APP_NAME = "STG Marketing Consultation";
   "use strict";
 
@@ -45,15 +46,28 @@
         r.onupgradeneeded = () => r.result.createObjectStore("kv");
         r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
       });
-      return this.db;
+      const mine = this.db, drop = () => { if (this.db === mine) this.db = null; };
+      mine.onclose = drop; mine.onversionchange = () => { mine.close(); drop(); };
+      return mine;
     },
-    async tx(mode, fn) {
+    async once(mode, fn) {
       const db = await this.open();
       return new Promise((res, rej) => {
         const t = db.transaction("kv", mode); const out = fn(t.objectStore("kv"));
         t.oncomplete = () => res(out instanceof IDBRequest ? out.result : undefined);
-        t.onerror = () => rej(t.error);
+        t.onerror = () => rej(t.error); t.onabort = () => rej(t.error || new Error("storage aborted"));
       });
+    },
+    // iPadOS can drop the connection while the app sits in the background: reconnect and try again before giving up
+    async tx(mode, fn) {
+      for (let i = 0; ; i++) {
+        try { return await this.once(mode, fn); }
+        catch (e) {
+          if (i >= 2 || (e && e.name === "QuotaExceededError")) throw e;
+          try { this.db && this.db.close(); } catch (_) {} this.db = null;
+          await new Promise(r => setTimeout(r, 120 * (i + 1)));
+        }
+      }
     },
     get(k) { return this.tx("readonly", s => s.get(k)); },
     set(k, v) { return this.tx("readwrite", s => { s.put(v, k); }); },
@@ -62,8 +76,25 @@
     delMany(ks) { return this.tx("readwrite", s => { ks.forEach(k => s.delete(k)); }); },
   };
 
-  let docs = [];
-  const saveDocs = () => DB.set("docs", docs).catch(e => console.warn(e));
+  let docs = [], docsLoaded = false;
+  // never write the list unless it was read first: an empty list must not replace a real one
+  const saveDocs = () => docsLoaded ? DB.set("docs", docs).catch(e => { console.warn(e); saveFailed(e); }) : Promise.resolve();
+  // A save that didn't work is said out loud and tried again; it is never silent.
+  let unsaved = false, retryTimer = null;
+  function saveFailed(e) {
+    unsaved = true; const b = $("#saved"); if (b) { b.textContent = "⚠ NOT SAVED"; b.classList.add("bad"); }
+    toast(e && e.name === "QuotaExceededError" ? "This iPad is out of storage, so your last change isn't saved. Free up some space; keep this page open."
+                                               : "Your last change isn't saved yet. Trying again. Keep this page open.");
+    clearTimeout(retryTimer); retryTimer = setTimeout(saveAll, 4000);
+  }
+  async function saveAll() {                     // everything in the open form, again
+    if (!cur) return true; const c = cur, id = c.meta.id;
+    try {
+      await DB.set(`d:${id}:text`, c.text); await DB.set(`d:${id}:ink`, c.strokes); if (c.layout.rooms) await DB.set(`d:${id}:rooms`, c.rooms);
+      for (const [slot, list] of Object.entries(c.photos)) { await DB.set(`d:${id}:p:${slot}`, list); await DB.set(`d:${id}:pt:${slot}`, list.map(stampOf)); }
+      await DB.set("docs", docs); unsaved = false; if (cur === c) setSaved("Saved"); return true;
+    } catch (e) { saveFailed(e); return false; }
+  }
   const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const layouts = {};
   async function getLayout(type) {
@@ -124,8 +155,15 @@
   /* ---------------- the open form ---------------- */
   let cur = null, tool = "pen";
 
+  function cantOpen(meta, e) {
+    console.warn("load failed", e); showHome();
+    const body = openModal("Couldn't open this form just now");
+    body.innerHTML = `<p><b>${esc(meta.name || "Untitled")}</b> is still saved on this device. Nothing was changed.</p>`;
+    const b = el("button", "big gold", "Try again"); b.onclick = () => { closeModal(); openDoc(meta); }; body.append(b);
+  }
   async function openDoc(meta) {
-    const layout = await getLayout(meta.type);
+    let layout;
+    try { layout = await getLayout(meta.type); } catch (e) { cantOpen(meta, e); return; }
     cur = { meta, layout, pages: [], strokes: {}, photos: {}, photoUrls: {}, text: {}, rooms: 0, undo: [], drawing: null, lastPenUp: 0 };
     const id = meta.id;
     try {
@@ -138,12 +176,13 @@
         const times = (await DB.get(`d:${id}:pt:${slot}`)) || []; list.forEach((b, i) => { if (times[i]) TAKEN.set(b, times[i]); });
       }
       if (layout.rooms) cur.rooms = Math.max(0, +(await DB.get(`d:${id}:rooms`)) || 0);
-    } catch (e) { console.warn("load failed", e); }
+    } catch (e) { cur = null; cantOpen(meta, e); return; }
     if (layout.rooms) await migrateOldLeadPhotos();
     if (layout.layoutVersion && (meta.lv || 0) < layout.layoutVersion) {
       try { const lv = meta.lv || 0; if (lv < 4) moveInkToV4(); else if (lv < 5) moveInkV4toV5(); else if (lv < 6) moveBlocksV5toV6(); movePagesToV6(); await DB.set(`d:${id}:ink`, cur.strokes); } catch (e) { console.warn("ink move failed", e); }
       meta.lv = layout.layoutVersion; saveDocs();
     }
+    unsaved = false;
     buildPages();
     setTitle(); setSaved("");
     document.body.className = "editing";
@@ -356,19 +395,21 @@
     if (!saveTimer || !cur) return;
     clearTimeout(saveTimer); saveTimer = null;
     try { await DB.set(`d:${cur.meta.id}:ink`, cur.strokes); touch(); setSaved("Saved"); }
-    catch (e) { setSaved(""); console.warn("save failed", e); }
+    catch (e) { console.warn("save failed", e); saveFailed(e); }
   }
   // when each photo was taken, kept beside the photos and matched to the photo itself (so reorder/undo keep it)
   const TAKEN = new WeakMap();
-  const takenOf = b => (TAKEN.has(b) ? TAKEN.get(b) : null);
+  // a number = when it was taken; { added } = we only know when it was put in the form
+  const stampOf = b => (TAKEN.has(b) ? TAKEN.get(b) : null);
+  const stampText = b => { const t = stampOf(b); return !t ? "" : typeof t === "number" ? `Taken ${fmtTaken(t)}` : `Added ${fmtTaken(t.added)}`; };
   const fmtTaken = t => t ? new Date(t).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }) : "";
   async function savePhotos(id) {
     const k = `d:${cur.meta.id}:p:${id}`, list = cur.photos[id] || [];
     try {
-      if (list.length) { await DB.set(k, list); await DB.set(`d:${cur.meta.id}:pt:${id}`, list.map(takenOf)); }
+      if (list.length) { await DB.set(k, list); await DB.set(`d:${cur.meta.id}:pt:${id}`, list.map(stampOf)); }
       else { await DB.del(k); await DB.del(`d:${cur.meta.id}:pt:${id}`); }
       touch(); setSaved("Saved");
-    } catch (e) { console.warn("photo save failed", e); }
+    } catch (e) { console.warn("photo save failed", e); saveFailed(e); }
   }
   // the camera's own date/time (EXIF DateTimeOriginal) from a JPEG, if it has one
   async function exifTaken(file) {
@@ -394,9 +435,11 @@
     return null;
   }
   async function saveText() {
-    try { await DB.set(`d:${cur.meta.id}:text`, cur.text); touch(); setSaved("Saved"); } catch (e) { console.warn("text save failed", e); }
+    try { await DB.set(`d:${cur.meta.id}:text`, cur.text); touch(); setSaved("Saved"); } catch (e) { console.warn("text save failed", e); saveFailed(e); }
   }
   function setSaved(t) {
+    if (unsaved) return;                          // stays on NOT SAVED until everything is in
+    $("#saved").classList.remove("bad");
     $("#saved").textContent = t === "Saved" ? `✓ Saved ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : t;
   }
 
@@ -439,23 +482,25 @@
     const single = f.lines <= 1;
     const text = single ? String(value).replace(/\s*\n\s*/g, " ") : String(value);
     const slotH = single ? f.h : f.h / f.lines;
-    let size = Math.min(single ? 17 : 15.5, slotH * (single ? 0.55 : 0.48)), lines, lineH;
+    let size = Math.min(single ? 17 : 15.5, slotH * (single ? 0.55 : 0.48)), lines, lineH, cut = false;
     for (;;) {
       ctx.font = `${bold ? "bold " : ""}${size * k}px ${FONT}`;
       lines = wrap(ctx, text, w); lineH = size * 1.25;
       const cap = single ? Math.max(1, Math.floor((f.h - 2 * padY) / lineH)) : Math.max(f.lines, Math.floor((f.h - 2 * padY) / lineH));
-      if (lines.length <= cap || size <= 8) { if (lines.length > cap) { lines = lines.slice(0, cap); lines[cap - 1] = lines[cap - 1].replace(/.{0,2}$/, "…"); } break; }
+      if (lines.length <= cap || size <= 8) { if (lines.length > cap) { cut = true; lines = lines.slice(0, cap); lines[cap - 1] = lines[cap - 1].replace(/.{0,2}$/, "…"); } break; }
       size -= 0.5;
     }
     ctx.fillStyle = TEXT_INK; ctx.textBaseline = "alphabetic"; ctx.textAlign = "left";
     if (!single && lines.length <= f.lines) lines.forEach((l, i) => ctx.fillText(l, x + padX * k, (f.y + (i + 1) * slotH - slotH * 0.3) * k));
     else { const top = f.y + (f.h - lines.length * lineH) / 2; lines.forEach((l, i) => ctx.fillText(l, x + padX * k, (top + (i + 0.8) * lineH) * k)); }
+    return cut;
   }
   function drawTick(ctx, f, k) {
     ctx.strokeStyle = TEXT_INK; ctx.lineWidth = 2.6 * k; ctx.lineCap = "round"; ctx.lineJoin = "round";
     ctx.beginPath(); ctx.moveTo((f.x + f.w * 0.18) * k, (f.y + f.h * 0.55) * k);
     ctx.lineTo((f.x + f.w * 0.42) * k, (f.y + f.h * 0.8) * k); ctx.lineTo((f.x + f.w * 0.88) * k, (f.y + f.h * 0.18) * k); ctx.stroke();
   }
+  let cutAnswers = [];
   function drawTexts(ctx, key, k, forPdf) {
     for (const f of fieldsOn(key)) {
       const v = cur.text[f.id];
@@ -464,7 +509,7 @@
         ctx.fillText("Tap to name this room", (f.x + 2) * k, (f.y + f.h * 0.75) * k); continue;
       }
       if (!v) continue;
-      if (f.kind === "check") drawTick(ctx, f, k); else drawFieldText(ctx, f, f.kind === "date" ? fmtDay(v) : v, k, f.kind === "room");
+      if (f.kind === "check") drawTick(ctx, f, k); else if (drawFieldText(ctx, f, f.kind === "date" ? fmtDay(v) : v, k, f.kind === "room") && forPdf) cutAnswers.push(f);
     }
     const bn = cur.layout.banner, addr = cur.meta.name && cur.meta.name !== "Untitled" ? cur.meta.name : "";
     if (bn && addr && key === "f0") {
@@ -498,11 +543,14 @@
     }
     return best && best.f;
   }
+  function syncMeta(id) {
+    if (id === "property-address" && cur.text[id]) { cur.meta.name = cur.text[id]; touch(); }
+    if (id === "date" || id === "appointment-time-place") { cur.meta.appt = { date: cur.text.date || "", where: cur.text["appointment-time-place"] || "" }; touch(); }
+  }
   function setText(f, value, undoable = true) {
     if (undoable) pushUndo({ type: "text", id: f.id, pageKey: f.pageKey, prev: cur.text[f.id] });
     if (value) cur.text[f.id] = value; else delete cur.text[f.id];
-    if (f.id === "property-address" && value) { cur.meta.name = value; touch(); }
-    if (f.id === "date" || f.id === "appointment-time-place") { cur.meta.appt = { date: cur.text.date || "", where: cur.text["appointment-time-place"] || "" }; touch(); }
+    syncMeta(f.id);
     redrawText(f.pageKey); saveText();
   }
   function openTextEditor(f) {
@@ -643,7 +691,7 @@
   async function removeLastRoom() {
     const n = cur.rooms, g = roomGeom(cur.layout, n);
     delete cur.text[`room-${n}-name`]; delete cur.text[`room-${n}-notes`]; delete cur.text[`room-${n}-size`];
-    delete cur.photos[`room-${n}`]; await DB.del(`d:${cur.meta.id}:p:room-${n}`);
+    delete cur.photos[`room-${n}`]; await DB.del(`d:${cur.meta.id}:p:room-${n}`); await DB.del(`d:${cur.meta.id}:pt:room-${n}`);
     cur.strokes[g.pageKey] = (cur.strokes[g.pageKey] || []).filter(st => !inRect(strokeCentre(st), g.card, 2));
     cur.undo = cur.undo.filter(a => (a.pageKey || a.page) !== g.pageKey && a.id !== `room-${n}`);
     moveNotesInk(cur.rooms, cur.rooms - 1); cur.rooms--;
@@ -743,7 +791,7 @@
     else if (a.type === "photos") setPhotos(a.id, a.prev, false);
     else if (a.type === "text") {
       if (a.prev) cur.text[a.id] = a.prev; else delete cur.text[a.id];
-      redrawText(a.pageKey); saveText(); const m = /^room-(\d+)-name$/.exec(a.id); if (m) renderSlot(`room-${m[1]}`);
+      syncMeta(a.id); redrawText(a.pageKey); saveText(); const m = /^room-(\d+)-name$/.exec(a.id); if (m) renderSlot(`room-${m[1]}`);
     }
   }
 
@@ -831,8 +879,8 @@
     list.forEach((blob, i) => {
       const cell = el("div", "gcell");
       const im = el("button", "gimg", `<img alt="" src="${urls[i]}">`);
-      im.onclick = () => { const v = $("#viewer"); v.querySelector("img").src = urls[i]; v.querySelector(".vtime").textContent = takenOf(blob) ? `Taken ${fmtTaken(takenOf(blob))}` : ""; v.hidden = false; };
-      const when = el("small", "gtime", takenOf(blob) ? `Taken ${fmtTaken(takenOf(blob))}` : "Date not recorded");
+      im.onclick = () => { const v = $("#viewer"); v.querySelector("img").src = urls[i]; v.querySelector(".vtime").textContent = stampText(blob); v.hidden = false; };
+      const when = el("small", "gtime", stampText(blob) || "Date not recorded");
       const rm = el("button", "gdel", "Remove");
       rm.onclick = () => { const next = list.filter((_, j) => j !== i); setPhotos(id, next); if (next.length) openGallery(id); else closeModal(); toast("Photo removed. Tap Undo to bring it back."); };
       cell.append(im, when);
@@ -848,7 +896,7 @@
       if (!navigator.clipboard || !navigator.clipboard.read) throw new Error("no clipboard");
       for (const it of await navigator.clipboard.read()) {
         const type = it.types.find(t => t.startsWith("image/"));
-        if (type) { const b = await shrink(await it.getType(type)); TAKEN.set(b, Date.now()); addPhoto(id, b); toast("Photo added."); return; }
+        if (type) { const b = await shrink(await it.getType(type)); TAKEN.set(b, { added: Date.now() }); addPhoto(id, b); toast("Photo added."); return; }
       }
       toast("No photo to paste. On the iPhone: open the photo, tap Share, then Copy. Then try again.");
     } catch (e) {
@@ -860,7 +908,10 @@
   async function docPhotos(docId) {
     const keys = (await DB.keys()).filter(k => String(k).startsWith(`d:${docId}:p:`));
     const out = [];
-    for (const k of keys) asList(await DB.get(k)).forEach(blob => out.push({ key: k, blob }));
+    for (const k of keys) {
+      const list = asList(await DB.get(k)), t = (await DB.get(k.replace(":p:", ":pt:"))) || [];
+      list.forEach((blob, i) => { if (t[i]) TAKEN.set(blob, t[i]); out.push({ key: k, blob }); });   // keep each photo's date
+    }
     return out;
   }
   async function pickFromLead(id) {
@@ -921,15 +972,36 @@
     for (const s of cur.strokes[p.key] || []) drawStroke(ctx, s, scale);
     return c;
   }
+  function pdfHead(pdf, title, right, PW, PH) {
+    pdf.addPage();
+    pdf.setFillColor(27, 42, 73); pdf.rect(36, 36, PW - 72, 26, "F"); pdf.setFillColor(184, 144, 58); pdf.rect(36, 36, 6, 26, "F");
+    pdf.setTextColor(255, 255, 255); pdf.setFont("helvetica", "bold"); pdf.setFontSize(10.5); pdf.text(title.toUpperCase().slice(0, 80), 50, 53);
+    pdf.setDrawColor(185, 191, 201); pdf.setLineWidth(0.5); pdf.line(36, PH - 40, PW - 36, PH - 40);
+    pdf.setTextColor(140, 150, 168); pdf.setFont("helvetica", "normal"); pdf.setFontSize(7.5);
+    pdf.text(`Susan Taylor Real Estate Group  |  ${FORMS[cur.meta.type].title}  |  Confidential seller information`, 36, PH - 28);
+    if (right) pdf.text(right, PW - 36, PH - 28, { align: "right" });
+  }
+  function fullAnswerPages(pdf, list, PW, PH) {
+    if (!list.length) return; const title = `Full answers  |  ${cur.meta.name || ""}`;
+    pdfHead(pdf, title, "", PW, PH); let y = 84;
+    const room = h => { if (y + h > PH - 52) { pdfHead(pdf, title, "", PW, PH); y = 84; } };
+    for (const f of list) {
+      room(40); pdf.setTextColor(27, 42, 73); pdf.setFont("helvetica", "bold"); pdf.setFontSize(11); pdf.text(f.label, 36, y); y += 16;
+      pdf.setFont("helvetica", "normal"); pdf.setFontSize(10.5);
+      for (const l of pdf.splitTextToSize(String(cur.text[f.id]), PW - 72)) { room(14); pdf.setTextColor(27, 42, 73); pdf.setFont("helvetica", "normal"); pdf.setFontSize(10.5); pdf.text(l, 36, y); y += 14; }
+      y += 14;
+    }
+  }
   async function buildPdf() {
     const { jsPDF } = window.jspdf;
     const pdf = new jsPDF({ unit: "pt", format: "letter", compress: true });
-    const PW = 612, PH = 792;
+    const PW = 612, PH = 792; cutAnswers = [];
     for (let i = 0; i < cur.pages.length; i++) {
       if (i) pdf.addPage();
       const c = await renderPageCanvas(cur.pages[i], 2);
       pdf.addImage(c.toDataURL("image/jpeg", 0.88), "JPEG", 0, 0, PW, PH, undefined, "FAST"); c.width = c.height = 0;
     }
+    fullAnswerPages(pdf, cutAnswers, PW, PH);
     const items = [];
     for (const s of allSlots()) { const list = cur.photos[s.id] || []; list.forEach((b, i) => items.push({ s, b, url: cur.photoUrls[s.id][i], i, n: list.length })); }
     const per = 2, total = Math.ceil(items.length / per);
@@ -947,7 +1019,7 @@
       }
       const it = items[m], top = 78 + k * 328;
       pdf.setTextColor(27, 42, 73); pdf.setFont("helvetica", "bold"); pdf.setFontSize(12);
-      pdf.text(slotLabel(it.s) + (it.n > 1 ? `  (${it.i + 1} of ${it.n})` : "") + (takenOf(it.b) ? `   ·   Taken ${fmtTaken(takenOf(it.b))}` : ""), 36, top + 10);
+      pdf.text(slotLabel(it.s) + (it.n > 1 ? `  (${it.i + 1} of ${it.n})` : "") + (stampText(it.b) ? `   ·   ${stampText(it.b)}` : ""), 36, top + 10);
       const img = await loadImg(it.url);
       const maxW = PW - 72, maxH = 296, r = Math.min(maxW / img.naturalWidth, maxH / img.naturalHeight);
       const w = img.naturalWidth * r, h = img.naturalHeight * r;
@@ -990,8 +1062,9 @@
   /* ---------------- Save & exit, and the list of consultations ---------------- */
   const fmtDate = t => new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   async function saveAndExit() {
-    rememberSpot(true); await flushInk(); await saveDocs();
-    await leaveDoc();
+    rememberSpot(true); await flushInk();
+    if (unsaved && !(await saveAll())) return;    // don't leave a form that isn't saved
+    await saveDocs(); await leaveDoc();
     try { localStorage.removeItem("last-doc"); } catch (e) {}
     showHome(); toast("Saved. Tap it in your list to open it again.");
   }
@@ -1234,6 +1307,13 @@
   /* ---------------- updates ---------------- */
   // What's new, shown once the first time each version opens. Newest first; keep it short and in Sue's words.
   const WHATS_NEW = [
+    ["4.2 · Dec 30, 2026", [
+      "Safer saving: if something can't be saved, the top bar says NOT SAVED and the app keeps trying.",
+      "Opens right away with weak signal. It no longer waits for the internet.",
+      "Photos say Taken only when the real date is known. Otherwise they say Added.",
+      "Upgrades or modifications now carries over to Listing Details (page 2).",
+      "An answer too long for its box is printed in full at the back of the PDF.",
+    ]],
     ["4.1 · Dec 30, 2026", [
       "Page 1: the question now reads \"Have you attempted to sell the home in the past? / Motivation for selling?\"",
       "Page 2: a big open box at the bottom for Upgrades or modifications.",
@@ -1290,10 +1370,16 @@
     ]],
   ];
 
+  let updating = false;
   function showUpdateBar() {
     const bar = $("#updbar"); if (!bar || !bar.hidden) return;
     bar.hidden = false;
-    bar.onclick = async () => { bar.textContent = "Updating…"; try { await flushInk(); } catch (e) {} location.reload(); };
+    bar.onclick = async () => {
+      if (cur) { try { await flushInk(); } catch (e) {} if (unsaved && !(await saveAll())) return; }
+      bar.textContent = "Updating…"; updating = true;
+      const reg = await navigator.serviceWorker.getRegistration().catch(() => null);
+      if (reg && reg.waiting) { reg.waiting.postMessage("switch"); setTimeout(() => location.reload(), 4000); } else location.reload();
+    };
   }
   function showWhatsNew() {
     let seen = null; try { seen = localStorage.getItem("seen-version"); localStorage.setItem("seen-version", APP_VERSION); } catch (e) { return; }
@@ -1343,7 +1429,7 @@
       try {
         const blobs = [];
         for (const f of files) {
-          const when = (await exifTaken(f)) || (pendingSource === "camera" ? Date.now() : (f.lastModified || Date.now()));
+          const when = (await exifTaken(f)) || (pendingSource === "camera" ? Date.now() : { added: Date.now() });
           const b = await shrink(f); TAKEN.set(b, when); blobs.push(b);
         }
         setPhotos(id, [...(cur.photos[id] || []), ...blobs]);
@@ -1357,7 +1443,13 @@
     window.addEventListener("scroll", () => { if (cur) rememberSpot(false); }, { passive: true });
     window.addEventListener("pagehide", () => { rememberSpot(true); flushInk(); });
 
-    try { docs = (await DB.get("docs")) || []; } catch (e) { console.warn("storage unavailable", e); docs = docs || []; }
+    try { docs = (await DB.get("docs")) || []; docsLoaded = true; }
+    catch (e) {
+      console.warn("storage unavailable", e); document.body.className = "at-home";
+      const body = openModal("Couldn't read your saved forms just now");
+      body.innerHTML = "<p>Your forms are still on this device. Nothing was changed. This can happen when the iPad has been asleep.</p>";
+      const b = el("button", "big gold", "Try again"); b.onclick = () => location.reload(); body.append(b); return;
+    }
     try { await adoptEarlierSheet(); } catch (e) { console.warn("earlier sheet not moved", e); }
     try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
     // didn't Save & exit last time: straight back to that consultation and spot; otherwise the list
@@ -1365,14 +1457,16 @@
     const start = docs.find(d => d.id === last);
     if (start) await openDoc(start); else showHome();
     showWhatsNew();
-    if ("serviceWorker" in navigator && location.protocol === "https:") {
+    if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
       // A home-screen app resumes instead of reloading, so check for an update each time it comes back to the front.
-      const hadController = !!navigator.serviceWorker.controller;
-      navigator.serviceWorker.register("sw.js").then(reg => {
+      // The new version downloads in full in the background, then waits. The gold bar appears; tapping it switches over.
+      const offer = w => { if (!w || !navigator.serviceWorker.controller) return; const ch = new MessageChannel(); ch.port1.onmessage = e => { if (e.data !== BUILD) showUpdateBar(); }; w.postMessage("version", [ch.port2]); };
+      navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(reg => {
+        offer(reg.waiting);
+        reg.addEventListener("updatefound", () => { const w = reg.installing; if (w) w.addEventListener("statechange", () => { if (w.state === "installed") offer(w); }); });
         document.addEventListener("visibilitychange", () => { if (!document.hidden) reg.update().catch(() => {}); });
       }).catch(() => {});
-      // A newer version took over in the background: tell her, and update when she taps (her work is saved first).
-      navigator.serviceWorker.addEventListener("controllerchange", () => { if (hadController) showUpdateBar(); });
+      navigator.serviceWorker.addEventListener("controllerchange", () => { if (updating) location.reload(); else offer(navigator.serviceWorker.controller); });
     }
   }
 

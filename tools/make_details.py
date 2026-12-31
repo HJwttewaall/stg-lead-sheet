@@ -140,7 +140,9 @@ P.append(section("Property Details") +
     row(choice("Fireplace", ["Gas", "Electric", "Other"], w=200, fid="fireplace"), box("Property taxes / year"),
         checks("Survey?", ["Yes", "No"], w=180, fid="survey")) +
     section("Utilities (average per month)") +
-    row(box("Hydro $"), box("Gas $"), box("Water $")))
+    row(box("Hydro $"), box("Gas $"), box("Water $")) +
+    section("Upgrades & Modifications") +
+    row(box("Upgrades or modifications", lines=10)))
 
 # Page 3: systems & updates + services & warranties
 P.append(section("Systems & Updates") +
