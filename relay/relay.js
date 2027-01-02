@@ -56,13 +56,13 @@ async function route(req, env) {
   if (parts.length === 3 && m === "GET") {
     const f = must(await readIndex(g), id), r = f.file && await g.content(f.file, true); if (r) return stream(r);
     if (f.file) await changeIndex(g, d => { if (d.forms[id] && d.forms[id].file === f.file) d.forms[id].gone = 1; });      // its folder was deleted: leave it off the list
-    throw new Problem(404, f.file ? "deleted" : "not-yet", f.file ? "This form was deleted in SharePoint." : "This form is still being saved. Try again in a moment.");
+    throw new Problem(404, f.file ? "deleted" : "not-yet", f.file ? "This form was deleted from STG Team Files." : "This form is still being saved. Try again in a moment.");
   }
   if (parts.length === 3 && m === "PUT") return saveForm(g, id, req, device);
   if (parts[3] === "pdf" && parts.length === 4 && m === "PUT") return savePdf(g, id, req);
   if (parts[3] === "photos" && parts.length === 5 && ID.test(parts[4])) {
     const f = must(await readIndex(g), id), name = `photo-${parts[4]}.jpg`;
-    if (m === "GET") { const it = await g.child(f.dir, name); if (!it) throw new Problem(404, "no-photo", "That photo isn't in SharePoint."); return stream(await g.content(it.id)); }
+    if (m === "GET") { const it = await g.child(f.dir, name); if (!it) throw new Problem(404, "no-photo", "That photo isn't in STG Team Files."); return stream(await g.content(it.id)); }
     if (m === "PUT") { const it = await g.put(f.dir, name, req, "image/jpeg"); return json({ ok: true, size: it.size }); }
   }
   throw new Problem(405, "not-allowed", "Not allowed.");
@@ -77,7 +77,7 @@ async function whichDevice(req, env) {
     for (const [name, want] of Object.entries(JSON.parse(env.DEVICES || "{}"))) if (String(want).toLowerCase() === h) found = name;
     if (found) return found;
   }
-  throw new Problem(401, "device-off", "This device isn't set up for SharePoint, or it has been switched off.");
+  throw new Problem(401, "device-off", "This device isn't set up for STG Team Files, or it has been switched off.");
 }
 
 /* ---------------- Microsoft Graph ---------------- */
@@ -100,10 +100,10 @@ class Graph {
     const t = (await r.text()).slice(0, 300); console.error(method, path.slice(0, 160), r.status, t);
     if (r.status === 412) throw new Problem(412, "changed", "Changed in the meantime.");
     if (r.status === 409) throw new Problem(409, "exists", "Already there.");
-    if (r.status === 423) throw new Problem(423, "locked", "Someone has this file open in SharePoint. It will be tried again.");
-    if (r.status === 429 || r.status === 503) throw new Problem(503, "busy", "SharePoint is busy. It will be tried again.");
-    if (r.status === 401 || r.status === 403) throw new Problem(502, "no-access", "The relay isn't allowed into that SharePoint folder.");
-    throw new Problem(502, "sharepoint", `SharePoint said ${r.status}.`);
+    if (r.status === 423) throw new Problem(423, "locked", "Someone has this file open in STG Team Files. It will be tried again.");
+    if (r.status === 429 || r.status === 503) throw new Problem(503, "busy", "STG Team Files is busy. It will be tried again.");
+    if (r.status === 401 || r.status === 403) throw new Problem(502, "no-access", "The app isn't allowed into that STG Team Files folder.");
+    throw new Problem(502, "sharepoint", `STG Team Files had a problem (${r.status}).`);
   }
   async json(...a) { const r = await this.call(...a); return r && r.json(); }
   item(id, ok404) { return this.json("GET", `/items/${id}?$select=id,name,eTag,size,webUrl,parentReference`, { ok404 }); }
@@ -139,7 +139,7 @@ async function changeIndex(g, change) {
     } catch (e) { if (i >= 3 || !["changed", "exists", "locked"].includes(e.code)) throw e; await new Promise(r => setTimeout(r, 150 * (i + 1))); }
   }
 }
-const must = (ix, id) => { const f = ix.data.forms[id]; if (!f) throw new Problem(404, "no-form", "That form isn't in SharePoint yet."); return f; };
+const must = (ix, id) => { const f = ix.data.forms[id]; if (!f) throw new Problem(404, "no-form", "That form isn't in STG Team Files yet."); return f; };
 const publicEntry = (id, f) => ({ id, type: f.type, address: f.address, rev: f.rev, updated: f.updated, by: f.by, webUrl: f.webUrl, appt: f.appt, lead: f.lead });
 
 /* ---------------- property folders ---------------- */
@@ -149,19 +149,29 @@ const SHORT = { street: "st", avenue: "ave", av: "ave", crescent: "cres", cr: "c
 const same = s => clean(s).toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(" ").map(w => w in SHORT ? SHORT[w] : w).filter(Boolean).join(" ");
 
 // Returns { id, made }: made = this relay created it (so it may also rename it when the address is corrected).
-async function propertyFolder(g, ix, address, id, had) {
-  const d = ix.data, key = same(address), use = async pid => { const it = pid && await g.item(pid, true); return it ? { id: it.id } : null; };
-  if (had && same(had.address) === key) { const p = await use(had.prop); if (p) return p; }   // follows the folder when it moves to 02, 04 ...
+async function propertyFolder(g, ix, address, id, had, lead) {
+  const d = ix.data, key = same(address), name = clean(address), use = async pid => { const it = pid && await g.item(pid, true); return it ? { id: it.id } : null; };
+  // the other forms in this property's folder; a consultation and its Listing Details are one property and stay together
+  const mine = new Set([lead, had && had.lead].filter(Boolean));
+  const others = had ? Object.entries(d.forms).filter(([i, f]) => i !== id && !f.gone && f.prop === had.prop) : [];
+  const together = others.every(([i, f]) => f.lead === id || mine.has(i) || (f.lead && mine.has(f.lead)));
+  // Only a folder this app made, and still under a name this app gave it: a name the team chose is never changed.
+  const ours = it => !!it && !!d.made[had.prop] && together && [had, ...others.map(([, f]) => f)].some(f => clean(f.address) === it.name);
+  if (had && same(had.address) === key) {                                          // same property; follows the folder when it moves to 02, 04 ...
+    const it = await g.item(had.prop, true);
+    if (it && clean(had.address) !== name && ours(it)) await g.rename(it.id, name).catch(e => { if (!["exists", "locked"].includes(e.code)) throw e; });   // capitals, Road or Rd
+    if (it) return { id: it.id };
+  }
   { const p = await use(d.props[key]); if (p) return p; }
-  const name = clean(address);
   for (const top of [LISTED, LEADS]) {
     const t = await g.child(g.env.ROOT_ID, top); if (!t) continue;
     const it = await g.child(t.id, name); if (it && it.folder) return { id: it.id };
   }
-  // The address was corrected. Rename the folder only if this app made it and no other form is in it;
-  // a folder the team made, or one another form uses, is never touched.
-  if (had && d.made[had.prop] && await use(had.prop) && !Object.entries(d.forms).some(([i, f]) => i !== id && f.prop === had.prop)) {
-    try { const it = await g.rename(had.prop, name); return { id: it.id, made: true }; } catch (e) { if (e.code !== "exists") throw e; }
+  // the address was corrected
+  if (had && d.made[had.prop] && together) {
+    const it = await g.item(had.prop, true);
+    if (it && !ours(it)) return { id: it.id };                                       // the team renamed it: keep their name
+    if (it) try { await g.rename(it.id, name); return { id: it.id, made: true }; } catch (e) { if (e.code !== "exists") throw e; }
   }
   return { id: (await g.folder((await g.folder(g.env.ROOT_ID, LEADS)).id, name)).id, made: true };
 }
@@ -180,18 +190,21 @@ async function saveForm(g, id, req, device) {
     throw new Problem(409, "newer", now ? `${now.by} saved this form after you opened it.` : "This form is no longer in the list.", now && { rev: now.rev, by: now.by, updated: now.updated });
   };
   const ix = await readIndex(g), had = ix.data.forms[id]; clash(had);
-  const prop = await propertyFolder(g, ix, address, id, had);
+  const a = meta.appt || {}, appt = { date: clean(a.date).slice(0, 40), where: clean(a.where).slice(0, 80) }, lead = ID.test(meta.lead || "") ? meta.lead : null;
+  const prop = await propertyFolder(g, ix, address, id, had, lead);
   const subs = {}; for (const s of SUBS) subs[s] = await g.folder(prop.id, s);
   const app = await g.folder(subs[T.sub].id, APP_DIR);
   let dir = had && had.dir; if (dir && !(await g.item(dir, true))) dir = null;         // someone deleted it in SharePoint: file it again
   const fresh = !dir;                                                                // tells the app to send every photo
   if (!dir) dir = (await g.folder(app.id, `${T.title} ${id}`)).id;
   else if (had.prop !== prop.id) await g.move(dir, app.id);                          // different property: its files go along
-  const rev = base + 1, a = meta.appt || {}, appt = { date: clean(a.date).slice(0, 40), where: clean(a.where).slice(0, 80) }, lead = ID.test(meta.lead || "") ? meta.lead : null;
+  const rev = base + 1;
   // claim the new revision before sending the file, so two people saving at once can't both win
   const entry = await changeIndex(g, d => {
     clash(d.forms[id]); d.made = d.made || {};
     d.props[same(address)] = prop.id; if (prop.made) d.made[prop.id] = 1;
+    // the old, wrong address must not keep pointing here: it can be a real property tomorrow
+    const was = had && same(had.address); if (was && was !== same(address) && !Object.entries(d.forms).some(([i, f]) => i !== id && !f.gone && same(f.address) === was)) delete d.props[was];
     return d.forms[id] = { ...(d.forms[id] || {}), type: meta.type, address, prop: prop.id, sub: subs[T.sub].id, dir, rev, by, device, save: token, appt, lead, gone: 0, updated: new Date().toISOString(), webUrl: subs[T.sub].webUrl };
   });
   const file = await g.put(dir, "form.json", req, "application/json");

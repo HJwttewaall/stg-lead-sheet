@@ -208,3 +208,8 @@ textarea.code { width: 100%; font: 14px/1.5 ui-monospace, Menlo, monospace; padd
 .name::before, .person::before, .spbar .spme::before { content: ""; display: inline-block; width: 11px; height: 11px; border-radius: 50%; background: var(--c); margin-right: 7px; vertical-align: -1px; }
 .name { font-weight: 600; } .whobar button { min-height: 44px; border-radius: 10px; border: 1.5px solid var(--line); background: #fff; padding: 0 14px; font-size: 14.5px; color: var(--navy); }
 .whobar button.asks { border-color: #C98A00; background: #FDF3DC; } .choice.answer { font-size: 18px; white-space: pre-wrap; }
+
+/* ---------- 4.4: leave without saving ---------- */
+.plain.drop { border-color: transparent; padding: 0 10px; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgba(255,255,255,.45); }
+.plain[hidden] { display: none; }
+@media (max-width: 1140px) { body.editing .brand { display: none; } }
